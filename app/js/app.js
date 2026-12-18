@@ -1,9 +1,9 @@
 // QNA Songbook – app shell: simple hash router and the first views.
 import * as db from './db.js';
 import { ROLES, getRole, setRole } from './settings.js';
-import { esc, toast } from './util.js';
+import { esc, toast, shareJson } from './util.js';
 import { libraryView, songView } from './library.js';
-import { setlistsView, setlistView } from './setlists.js';
+import { setlistsView, setlistView, importSetlist } from './setlists.js';
 import { liveView, stopLive } from './live.js';
 
 const view = document.getElementById('view');
@@ -106,6 +106,10 @@ async function onImport(e) {
     toast('Die Datei ist kein gültiges JSON.', { error: true });
     return;
   }
+  if (data?.format === 'qna-setlist') {
+    await importSetlist(data);
+    return;
+  }
   if (data?.format === 'qna-ergaenzung') {
     // Adds single fields (e.g. BPM) to existing songs; everything else stays as it is.
     const fields = (data.fields || []).join(', ');
@@ -140,27 +144,8 @@ async function onImport(e) {
 }
 
 async function onExport() {
-  const data = await db.exportLibrary();
   const day = new Date().toISOString().slice(0, 10);
-  const name = `QNA-Bibliothek-${day}.json`;
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const file = new File([blob], name, { type: 'application/json' });
-  // On the iPad (with HTTPS) this opens the share sheet incl. AirDrop.
-  if (navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: name });
-      return;
-    } catch (err) {
-      if (err.name === 'AbortError') return;
-    }
-  }
-  const url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement('a'), { href: url, download: name });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`Backup „${name}“ gespeichert.`);
+  await shareJson(`QNA-Bibliothek-${day}.json`, await db.exportLibrary());
 }
 
 // ---------- router ----------

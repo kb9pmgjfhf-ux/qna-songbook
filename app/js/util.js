@@ -44,3 +44,33 @@ export function capoText(capo) {
   if (capo === null || capo === undefined) return 'Capo ?';
   return capo === 0 ? 'ohne Capo' : `Capo ${capo}`;
 }
+
+/**
+ * Hand a JSON file to the user: share sheet on the iPad (AirDrop, "In Dateien sichern"),
+ * otherwise a normal download. Returns false if the user cancelled.
+ */
+export async function shareJson(name, data) {
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const file = new File([blob], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name });
+      return true;
+    } catch (err) {
+      if (err.name === 'AbortError') return false;
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`„${name}“ gespeichert.`);
+  return true;
+}
+
+/** Characters that are not allowed in file names on iPad/Mac. */
+export function fileSafe(text) {
+  return String(text || '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Setlist';
+}

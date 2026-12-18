@@ -1,6 +1,7 @@
 // Setlists: overview, editor with sets, drag & drop ordering, adding songs.
 import * as db from './db.js';
-import { esc, toast, normalize, formatDuration, capoText } from './util.js';
+import { esc, toast, normalize, formatDuration, capoText, shareJson, fileSafe } from './util.js';
+import { ROLES, getRole } from './settings.js';
 
 function newId() {
   return 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -37,6 +38,76 @@ function formatDate(iso) {
   return `${d}.${m}.${y}`;
 }
 
+// ---------- sharing a single setlist ----------
+
+/** File with one setlist. Songs are referenced by id; artist/title help if an id is unknown. */
+async function exportSetlist(list) {
+  const songs = await db.getAll('songs');
+  const byId = songMap(songs);
+  const person = getRole();
+  const data = {
+    format: 'qna-setlist',
+    version: 1,
+    exported: new Date().toISOString(),
+    from: person ? ROLES[person]?.label : null,
+    setlist: list,
+    songs: allIds(list).map((id) => ({ id, artist: byId.get(id)?.artist || '', title: byId.get(id)?.title || '' })),
+  };
+  await shareJson(`Setlist ${fileSafe(list.name)}.json`, data);
+}
+
+function validSetlist(l) {
+  return l && typeof l.id === 'string' && typeof l.name === 'string' && Array.isArray(l.sets)
+    && l.sets.every((s) => s && Array.isArray(s.songIds) && s.songIds.every((id) => typeof id === 'string'));
+}
+
+/** Adds or replaces exactly one setlist; songs, labels and other setlists stay untouched. */
+export async function importSetlist(data) {
+  const incoming = data.setlist;
+  if (!validSetlist(incoming)) {
+    toast('Die Datei enthält keine gültige Setlist.', { error: true });
+    return;
+  }
+  const list = structuredClone(incoming);
+  const songs = await db.getAll('songs');
+  const byId = songMap(songs);
+  const byName = new Map(songs.map((s) => [normalize(`${s.artist}|${s.title}`), s.id]));
+  const info = new Map((data.songs || []).map((s) => [s.id, s]));
+
+  // Unknown id but same artist and title here: use the local song. Otherwise keep a readable name.
+  const unknown = {};
+  for (const set of list.sets) {
+    set.songIds = set.songIds.map((id) => {
+      if (byId.has(id)) return id;
+      const i = info.get(id);
+      const local = i && byName.get(normalize(`${i.artist}|${i.title}`));
+      if (local) return local;
+      unknown[id] = i ? `${i.artist} – ${i.title}` : id;
+      return id;
+    });
+  }
+  if (Object.keys(unknown).length) list.unknown = unknown; else delete list.unknown;
+
+  const from = data.from ? ` von ${data.from}` : '';
+  const existing = await db.get('setlists', list.id);
+  if (existing) {
+    if (!confirm(`„${existing.name}“ gibt es auf diesem Gerät schon.\n\nDurch die Version${from} ersetzen?`)) {
+      if (!confirm('Stattdessen als zusätzliche Setlist hinzufügen?')) return;
+      list.id = newId();
+      list.name = `${list.name} (${data.from || 'importiert'})`;
+    }
+  } else if (!confirm(`Setlist „${list.name}“${from} hinzufügen?`)) {
+    return;
+  }
+  list.importedAt = new Date().toISOString();
+  await db.put('setlists', list);
+  const n = Object.keys(unknown).length;
+  toast(n ? `Setlist übernommen. ${n} Song${n > 1 ? 's fehlen' : ' fehlt'} auf diesem Gerät.` : 'Setlist übernommen.', n ? { error: true } : undefined);
+  const target = `#/setlist/${encodeURIComponent(list.id)}`;
+  if (location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));   // already open: redraw
+  else location.hash = target;
+}
+
 // ---------- overview ----------
 
 export async function setlistsView(view) {
@@ -47,7 +118,11 @@ export async function setlistsView(view) {
   view.innerHTML = `
     <div class="title-row">
       <h1>Setlists</h1>
-      <button class="btn primary" id="new-list">+ Neue Setlist</button>
+      <span class="btn-row tight">
+        <label class="btn">Setlist importieren …
+          <input type="file" id="setlist-file" accept=".json,application/json" hidden></label>
+        <button class="btn primary" id="new-list">+ Neue Setlist</button>
+      </span>
     </div>
     ${lists.length ? `<ul class="song-list">${lists.map((l) => {
       const ids = allIds(l);
@@ -64,6 +139,23 @@ export async function setlistsView(view) {
     const list = { id: newId(), name: 'Neue Setlist', date: null, sets: [{ name: 'Set 1', songIds: [] }] };
     await db.put('setlists', list);
     location.hash = `#/setlist/${list.id}`;
+  });
+  view.querySelector('#setlist-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      toast('Die Datei ist kein gültiges JSON.', { error: true });
+      return;
+    }
+    if (data?.format !== 'qna-setlist') {
+      toast('Das ist keine Setlist-Datei. Bibliotheken bitte unter Einstellungen importieren.', { error: true });
+      return;
+    }
+    await importSetlist(data);
   });
 }
 
@@ -91,7 +183,7 @@ export async function setlistView(view, id) {
     const s = byId.get(sid);
     if (!s) {
       return `<li class="set-row" data-id="${esc(sid)}"><span class="drag" aria-label="Ziehen">⠿</span>
-        <span class="num">${number}</span><span class="song-main muted">Unbekannter Song (${esc(sid)})</span>
+        <span class="num">${number}</span><span class="song-main muted">⚠︎ Fehlt auf diesem Gerät: ${esc(list.unknown?.[sid] || sid)}</span>
         <button class="icon-btn" data-remove="${setIdx}:${idx}" aria-label="Entfernen">✕</button></li>`;
     }
     const capoWarn = s.capo === null || s.capo === undefined || s.capoCheck;
@@ -122,6 +214,7 @@ export async function setlistView(view, id) {
         <span class="btn-row tight">
           <button class="btn small" id="add-open">+ Songs hinzufügen</button>
           <button class="btn small" id="add-set">+ Set</button>
+          <button class="btn small" id="share-list">Teilen</button>
           <button class="btn small" id="copy-list">Kopieren</button>
           <button class="btn small danger" id="delete-list">Löschen</button>
         </span>
@@ -220,6 +313,7 @@ export async function setlistView(view, id) {
       await save();
       render();
     }));
+    view.querySelector('#share-list').addEventListener('click', () => exportSetlist(list));
     view.querySelector('#copy-list').addEventListener('click', async () => {
       const copy = structuredClone(list);
       copy.id = newId();
