@@ -1,0 +1,16 @@
+# Private – never into git, never online
+daten/
+ug-sheets/
+Backup/
+*.xlsx
+*.numbers
+*.json.bak
+
+# Local Claude/editor settings
+.claude/settings.local.json
+.DS_Store
+__pycache__/
+
+# Project notes and local tool settings stay on this Mac
+CLAUDE.md
+.claude/

@@ -1,0 +1,135 @@
+// Local storage of the library in the browser (IndexedDB). Nothing leaves the device.
+
+const DB_NAME = 'qna-songbook';
+const DB_VERSION = 2; // 2: + sessions (live gigs)
+export const LIBRARY_FORMAT = 'qna-bibliothek';
+export const LIBRARY_VERSION = 1;
+
+let dbPromise = null;
+
+function open() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('songs')) db.createObjectStore('songs', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('setlists')) db.createObjectStore('setlists', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' });
+      };
+      req.onsuccess = () => {
+        // another tab with a newer version asks us to let go
+        req.result.onversionchange = () => { req.result.close(); location.reload(); };
+        resolve(req.result);
+      };
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => alert('Bitte andere Tabs mit QNA Songbook schließen und neu laden.');
+    });
+  }
+  return dbPromise;
+}
+
+function done(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Abgebrochen'));
+  });
+}
+
+function request(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getAll(store) {
+  const db = await open();
+  return request(db.transaction(store).objectStore(store).getAll());
+}
+
+export async function get(store, key) {
+  const db = await open();
+  return request(db.transaction(store).objectStore(store).get(key));
+}
+
+export async function put(store, value) {
+  const db = await open();
+  const tx = db.transaction(store, 'readwrite');
+  tx.objectStore(store).put(value);
+  return done(tx);
+}
+
+export async function remove(store, key) {
+  const db = await open();
+  const tx = db.transaction(store, 'readwrite');
+  tx.objectStore(store).delete(key);
+  return done(tx);
+}
+
+export async function count(store) {
+  const db = await open();
+  return request(db.transaction(store).objectStore(store).count());
+}
+
+/** Check that a parsed file is a library export; returns an error text or null. */
+export function validateLibrary(data) {
+  if (!data || data.format !== LIBRARY_FORMAT) return 'Das ist keine QNA-Bibliotheksdatei.';
+  if (data.version > LIBRARY_VERSION) return 'Die Datei stammt aus einer neueren App-Version.';
+  if (!Array.isArray(data.songs)) return 'In der Datei fehlen die Songs.';
+  return null;
+}
+
+/** Replace the whole library with the content of an export file. */
+export async function replaceLibrary(data) {
+  const db = await open();
+  const tx = db.transaction(['songs', 'setlists', 'sessions', 'meta'], 'readwrite');
+  const songs = tx.objectStore('songs');
+  const setlists = tx.objectStore('setlists');
+  songs.clear();
+  setlists.clear();
+  for (const s of data.songs) songs.put(s);
+  for (const l of data.setlists || []) setlists.put(l);
+  // played-song logs: keep the ones on this device, add the ones from the file
+  for (const g of data.sessions || []) tx.objectStore('sessions').put(g);
+  tx.objectStore('meta').put({
+    key: 'import',
+    at: new Date().toISOString(),
+    source: data.source || null,
+    exported: data.exported || null,
+  });
+  return done(tx);
+}
+
+/** Set only the listed fields on songs that exist on this device. Returns how many changed. */
+export async function patchSongs(patch) {
+  const allowed = new Set(patch.fields || []);
+  const db = await open();
+  const tx = db.transaction('songs', 'readwrite');
+  const store = tx.objectStore('songs');
+  let changed = 0;
+  for (const p of patch.songs || []) {
+    const song = await request(store.get(p.id));
+    if (!song) continue;
+    for (const [k, v] of Object.entries(p)) if (k !== 'id' && allowed.has(k)) song[k] = v;
+    store.put(song);
+    changed++;
+  }
+  await done(tx);
+  return changed;
+}
+
+/** Build an export object (same format as the import file). */
+export async function exportLibrary() {
+  return {
+    format: LIBRARY_FORMAT,
+    version: LIBRARY_VERSION,
+    exported: new Date().toISOString(),
+    source: 'QNA Songbook App',
+    songs: await getAll('songs'),
+    setlists: await getAll('setlists'),
+    sessions: await getAll('sessions'),
+  };
+}

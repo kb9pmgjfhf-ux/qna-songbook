@@ -1,0 +1,600 @@
+// Live mode: big sheet, page turning by tap or Bluetooth pedal, instant search,
+// "play next" queue, played-song log and capo/transpose "only for today".
+import * as db from './db.js';
+import { esc, toast, normalize, formatDuration, capoText } from './util.js';
+import { getRole } from './settings.js';
+import { viewFor, transposeKey, instrumentRole } from './chords.js';
+import { renderSheet, originalKey } from './sheet.js';
+
+const PLAYED_AFTER_MS = 45 * 1000;   // a song counts as played after 45 s on screen
+const RESUME_HOURS = 16;             // an unfinished gig can be resumed this long
+const FORWARD_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
+const BACK_KEYS = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+
+const LIVE_SIZE_KEY = 'qna.liveSize';
+const getLiveSize = () => Number(localStorage.getItem(LIVE_SIZE_KEY)) || 22;
+const setLiveSize = (px) => localStorage.setItem(LIVE_SIZE_KEY, String(Math.min(44, Math.max(12, px))));
+
+// ---------- state of the running live view ----------
+let ctx = null;          // { view, session, songs, byId, flat, ... } while the live view is open
+let playedTimer = null;
+let wakeLock = null;
+
+function newId() {
+  return 'G' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+}
+
+export async function activeSession() {
+  const all = await db.getAll('sessions');
+  const limit = Date.now() - RESUME_HOURS * 3600 * 1000;
+  return all
+    .filter((s) => !s.endedAt && new Date(s.startedAt).getTime() > limit)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] || null;
+}
+
+function flatten(setlist) {
+  if (!setlist) return [];
+  return setlist.sets.flatMap((set, si) => set.songIds.map((songId) => ({ songId, setIdx: si, setName: set.name })));
+}
+
+// ---------- entry: start page or running gig ----------
+
+export async function liveView(view, action, param) {
+  stopLive();
+  if (action === 'start') {
+    const setlist = param && param !== 'frei' ? await db.get('setlists', decodeURIComponent(param)) : null;
+    const old = await activeSession();
+    if (old) {
+      if (!confirm(`Es läuft noch der Gig „${old.name}“. Beenden und neuen Gig starten?`)) {
+        location.replace('#/live');
+        return;
+      }
+      await finishSession(old);
+    }
+    const session = {
+      id: newId(),
+      setlistId: setlist?.id || null,
+      name: setlist?.name || 'Spontan',
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      pos: 0,
+      current: setlist ? flatten(setlist)[0]?.songId || null : null,
+      queue: [],
+      played: [],
+      overrides: {},
+    };
+    await db.put('sessions', session);
+    location.replace('#/live');
+    return;
+  }
+
+  const session = await activeSession();
+  if (!session) return startPage(view);
+  return runLive(view, session);
+}
+
+async function startPage(view) {
+  const [lists, sessions] = await Promise.all([db.getAll('setlists'), db.getAll('sessions')]);
+  lists.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'de'));
+  const recent = sessions.filter((s) => s.endedAt).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 5);
+  view.innerHTML = `
+    <h1>Live</h1>
+    <p class="muted">Setlist wählen, um den Gig zu starten. Gespielte Songs werden automatisch protokolliert.</p>
+    <div class="card">
+      <a class="btn primary" href="#/live/start/frei">Spontan ohne Setlist (nur Suche)</a>
+    </div>
+    <ul class="song-list">${lists.map((l) => `
+      <li><a class="song-row" href="#/live/start/${encodeURIComponent(l.id)}">
+        <span class="song-main"><b>${esc(l.name)}</b>
+          <span class="muted">${l.sets.reduce((n, s) => n + s.songIds.length, 0)} Songs</span></span>
+        <span class="add-mark">Starten ›</span></a></li>`).join('')}
+    </ul>
+    ${recent.length ? `<h2>Letzte Gigs</h2><div class="card">${recent.map((s) => `
+      <div>${esc(new Date(s.startedAt).toLocaleDateString('de-DE'))} · ${esc(s.name)}
+        <span class="muted">· ${s.played.length} Songs gespielt</span></div>`).join('')}</div>` : ''}`;
+}
+
+// ---------- running gig ----------
+
+async function runLive(view, session) {
+  const [songs, setlist] = await Promise.all([
+    db.getAll('songs'),
+    session.setlistId ? db.get('setlists', session.setlistId) : null,
+  ]);
+  ctx = {
+    view,
+    session,
+    songs,
+    byId: new Map(songs.map((s) => [s.id, s])),
+    flat: flatten(setlist),
+    overlay: null,           // 'search' | 'list' | null
+    quickOpen: false,
+    query: '',
+    tags: [],
+    scroll: { running: false, raf: 0, last: 0, acc: 0, saveTimer: 0 },
+    renderedSong: null,
+  };
+  document.body.classList.add('live-mode');
+  requestWakeLock();
+  renderLive();
+  if (!session.current) openOverlay('search');
+}
+
+export function stopLive() {
+  stopScroll();
+  ctx = null;
+  clearTimeout(playedTimer);
+  document.body.classList.remove('live-mode');
+  wakeLock?.release?.().catch(() => {});
+  wakeLock = null;
+}
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+  } catch { /* not available without HTTPS – fine */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (ctx && document.visibilityState === 'visible') requestWakeLock();
+});
+
+function saveSession() {
+  return db.put('sessions', ctx.session);
+}
+
+/** Song with today's override applied (never saved to the library). */
+function effectiveSong(song) {
+  const o = ctx.session.overrides[song.id];
+  return o ? { ...song, ...o } : song;
+}
+
+function isPlayed(id) {
+  return ctx.session.played.some((p) => p.songId === id);
+}
+
+function nextLabel() {
+  const s = ctx.session;
+  if (s.queue.length) return ctx.byId.get(s.queue[0])?.title;
+  const item = ctx.flat[s.pos + 1];
+  return item ? ctx.byId.get(item.songId)?.title : null;
+}
+
+function updateBottomBar() {
+  const btn = ctx.view.querySelector('#live-next');
+  const label = nextLabel();
+  btn.innerHTML = label ? `Nächster: <b>${esc(label)}</b> ›` : 'Weiter ›';
+  const info = ctx.view.querySelector('.live-bottom .muted');
+  const q = ctx.session.queue.length;
+  info.textContent = (ctx.flat.length ? `${ctx.session.pos + 1}/${ctx.flat.length}` : '') + (q ? ` · ${q} in Warteschlange` : '');
+}
+
+function schedulePlayed() {
+  clearTimeout(playedTimer);
+  const id = ctx?.session.current;
+  if (!id || isPlayed(id)) return;
+  playedTimer = setTimeout(() => {
+    if (!ctx || ctx.session.current !== id || isPlayed(id)) return;
+    ctx.session.played.push({ songId: id, at: new Date().toISOString() });
+    saveSession();
+    if (ctx.overlay === 'list') renderOverlay();
+  }, PLAYED_AFTER_MS);
+}
+
+function setCurrent(id) {
+  ctx.session.current = id;
+  ctx.quickOpen = false;
+  saveSession();
+  renderLive();
+}
+
+function next() {
+  const s = ctx.session;
+  if (s.queue.length) return setCurrent(s.queue.shift());
+  // after a spontaneous song the setlist continues after the last setlist song
+  if (s.pos + 1 < ctx.flat.length) {
+    s.pos += 1;
+    return setCurrent(ctx.flat[s.pos].songId);
+  }
+  toast(ctx.flat.length ? 'Ende der Setlist.' : 'Über 🔍 den nächsten Song suchen.');
+}
+
+function prev() {
+  const s = ctx.session;
+  const onSetlist = ctx.flat[s.pos]?.songId === s.current;
+  if (!onSetlist && ctx.flat[s.pos]) return setCurrent(ctx.flat[s.pos].songId);
+  if (s.pos > 0) {
+    s.pos -= 1;
+    return setCurrent(ctx.flat[s.pos].songId);
+  }
+  toast('Anfang der Setlist.');
+}
+
+function sheetEl() {
+  return ctx?.view.querySelector('.live-sheet');
+}
+
+function pageForward() {
+  const el = sheetEl();
+  if (!el) return next();
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) return next();
+  el.scrollBy({ top: el.clientHeight * 0.85, behavior: 'smooth' });
+}
+
+function pageBack() {
+  const el = sheetEl();
+  if (!el || el.scrollTop <= 2) return prev();
+  el.scrollBy({ top: -el.clientHeight * 0.85, behavior: 'smooth' });
+}
+
+// Bluetooth pedals usually send arrow or page keys.
+document.addEventListener('keydown', (e) => {
+  if (!ctx || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.matches?.('input, textarea, select')) {
+    if (e.key === 'Escape') closeOverlay();
+    return;
+  }
+  if (ctx.overlay) {
+    if (e.key === 'Escape') closeOverlay();
+    return;
+  }
+  if (FORWARD_KEYS.has(e.key)) { e.preventDefault(); pageForward(); }
+  else if (BACK_KEYS.has(e.key)) { e.preventDefault(); pageBack(); }
+  else if (e.key === '/' || e.key === 'f') { e.preventDefault(); openOverlay('search'); }
+});
+
+function renderLive() {
+  if (!ctx) return;
+  const { view, session } = ctx;
+  const person = getRole() || 'sebastian';
+  const base = ctx.byId.get(session.current);
+  const song = base ? effectiveSong(base) : null;
+  const role = song ? instrumentRole(song, person) : person;
+  const override = base && session.overrides[base.id];
+  const v = song ? viewFor(song, role) : null;
+  const sheet = song?.sheet ? renderSheet(song.sheet, v.shift) : null;
+  const soundingKey = song?.sheet ? transposeKey(originalKey(song.sheet), v.sounding) : null;
+  const posInfo = ctx.flat.length ? `${session.pos + 1}/${ctx.flat.length}` : '';
+  const offList = song && ctx.flat[session.pos]?.songId !== song.id;
+  const upcoming = nextLabel();
+
+  let capoLabel = '';
+  if (song) {
+    capoLabel = role === 'moritz-bass' ? 'klingend'
+      : v.showCapo ? `Capo ${v.showCapo}` : (role === 'sebastian' && v.capoUnknown ? 'Capo ?' : 'ohne Capo');
+  }
+
+  const oldSheet = sheetEl();
+  const sameSong = ctx.renderedSong === session.current;
+  const keepScroll = oldSheet && sameSong ? oldSheet.scrollTop : 0;
+  if (!sameSong) stopScroll();
+  ctx.renderedSong = session.current;
+
+  view.innerHTML = `
+    <div class="live">
+      <header class="live-top">
+        <button class="live-btn" id="live-list" aria-label="Setlist">☰</button>
+        <div class="live-title">
+          ${song ? `<b>${esc(song.title)}</b> <span class="muted">${esc(song.artist)}</span>
+            ${offList ? '<span class="badge warn">spontan</span>' : ''}` : '<span class="muted">Kein Song gewählt</span>'}
+        </div>
+        ${song ? `
+          ${sheet?.key ? `<span class="live-key">${v.shift === v.sounding ? esc(sheet.key)
+            : `${esc(sheet.key)} <span class="muted">→ ${esc(soundingKey)}</span>`}</span>` : ''}
+          <button class="capo-big ${override ? 'today' : ''} ${capoLabel === 'Capo ?' ? 'warn' : ''}" id="live-capo">
+            ${esc(capoLabel)}${override ? ' · heute' : ''}</button>` : ''}
+        ${song && person === 'moritz' ? `<button class="live-btn instr" id="live-instr" title="Bass/Gitarre für diesen Song">
+          ${role === 'moritz-gitarre' ? 'Gitarre' : 'Bass'}</button>` : ''}
+        <button class="live-btn" data-size="-1" aria-label="Schrift kleiner">A−</button>
+        <button class="live-btn" data-size="1" aria-label="Schrift größer">A+</button>
+        <button class="live-btn" id="live-search" aria-label="Suchen">🔍</button>
+        <button class="live-btn" id="live-exit" aria-label="Live verlassen">✕</button>
+      </header>
+      ${ctx.quickOpen && song ? quickRow(base, role) : ''}
+      ${song?.remark ? `<div class="live-remark">${esc(song.remark)}</div>` : ''}
+      ${v?.capoUnknown && role !== 'sebastian' ? '<div class="live-remark warn">Capo von Sebastian nicht hinterlegt – gerechnet wie ohne Capo.</div>' : ''}
+      <div class="live-sheet" style="font-size:${getLiveSize()}px">${sheet
+        ? `<pre class="sheet live-pre">${sheet.html}</pre>`
+        : song ? '<div class="empty">Für diesen Song gibt es noch kein Sheet.</div>'
+          : '<div class="empty">Über 🔍 einen Song suchen.</div>'}
+      </div>
+      <footer class="live-bottom">
+        <button class="live-nav" id="live-prev">‹<span class="lbl"> Zurück</span></button>
+        <div class="live-mid">
+          ${sheet ? `<div class="scroll-ctl">
+            <button class="live-btn scroll-toggle ${ctx.scroll.running ? 'on' : ''}" id="scroll-toggle">${ctx.scroll.running ? '❚❚ Pause' : '▶ Scroll'}</button>
+            <button class="live-btn" data-speed="-1" aria-label="Langsamer">−</button>
+            <span class="scroll-pct" id="scroll-pct">${Math.round((base.scrollFactor || 1) * 100)} %</span>
+            <button class="live-btn" data-speed="1" aria-label="Schneller">+</button>
+          </div>` : ''}
+          <span class="muted">${esc(posInfo)}${session.queue.length ? ` · ${session.queue.length} in Warteschlange` : ''}${song?.bpm ? ` · ♩ ${Math.round(song.bpm)}` : ''}</span>
+        </div>
+        <button class="live-nav next" id="live-next">${upcoming ? `Nächster: <b>${esc(upcoming)}</b> ›` : 'Weiter ›'}</button>
+      </footer>
+      ${ctx.overlay ? '<div class="sheet-overlay live-overlay" id="live-overlay"></div>' : ''}
+    </div>`;
+
+  view.querySelector('#live-prev').addEventListener('click', prev);
+  view.querySelector('#live-next').addEventListener('click', next);
+  view.querySelector('#live-search').addEventListener('click', () => openOverlay('search'));
+  view.querySelector('#live-list').addEventListener('click', () => openOverlay('list'));
+  view.querySelector('#live-exit').addEventListener('click', () => { location.hash = '#/bibliothek'; });
+  view.querySelector('#live-instr')?.addEventListener('click', async () => {
+    base.moritzInstrument = role === 'moritz-gitarre' ? 'bass' : 'gitarre';
+    await db.put('songs', base);   // a property of the song, not only for today
+    toast(`Moritz spielt bei „${base.title}“ jetzt ${base.moritzInstrument === 'bass' ? 'Bass' : 'Gitarre'}.`);
+    renderLive();
+  });
+  view.querySelector('#live-capo')?.addEventListener('click', () => { ctx.quickOpen = !ctx.quickOpen; renderLive(); });
+  view.querySelectorAll('[data-size]').forEach((b) => b.addEventListener('click', () => {
+    setLiveSize(getLiveSize() + Number(b.dataset.size) * 2);
+    sheetEl().style.fontSize = `${getLiveSize()}px`;
+  }));
+  // Tap on the right half: forward, left half: back. Scrolling with the finger still works.
+  view.querySelector('.live-sheet').addEventListener('click', (e) => {
+    if (e.target.closest('a, button')) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    if (e.clientX > r.left + r.width / 2) pageForward(); else pageBack();
+  });
+  sheetEl().scrollTop = keepScroll;
+  view.querySelector('#scroll-toggle')?.addEventListener('click', () => {
+    if (ctx.scroll.running) stopScroll(); else startScroll();
+    updateScrollUi();
+  });
+  view.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
+    const f = Math.round(((base.scrollFactor || 1) + Number(b.dataset.speed) * 0.1) * 10) / 10;
+    base.scrollFactor = Math.min(3, Math.max(0.2, f));
+    updateScrollUi();
+    clearTimeout(ctx.scroll.saveTimer);   // remember the speed for this song
+    ctx.scroll.saveTimer = setTimeout(() => db.put('songs', base), 800);
+  }));
+  bindQuick(base);
+  if (ctx.overlay) renderOverlay();
+  schedulePlayed();
+}
+
+// ---------- autoscroll ----------
+
+/** Pixels per second at 100 %: the sheet runs through in about the length of the song. */
+function baseSpeed() {
+  const el = sheetEl();
+  const pre = el?.querySelector('pre');
+  if (!pre) return 0;
+  const distance = Math.max(0, pre.offsetHeight - el.clientHeight * 0.6);
+  const song = ctx.byId.get(ctx.session.current);
+  if (song?.durationSec) return Math.max(4, distance / (song.durationSec * 0.9));
+  return 25 * (getLiveSize() / 22);   // no length known: a calm default
+}
+
+function startScroll() {
+  const sc = ctx.scroll;
+  sc.running = true;
+  sc.last = performance.now();
+  sc.acc = 0;
+  const tick = (t) => {
+    if (!ctx || !ctx.scroll.running) return;
+    const el = sheetEl();
+    const song = ctx.byId.get(ctx.session.current);
+    const dt = Math.min(0.1, (t - sc.last) / 1000);
+    sc.last = t;
+    sc.acc += baseSpeed() * (song?.scrollFactor || 1) * dt;
+    if (sc.acc >= 1) {
+      const step = Math.floor(sc.acc);
+      el.scrollTop += step;
+      sc.acc -= step;
+    }
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
+      stopScroll();
+      updateScrollUi();
+      return;
+    }
+    sc.raf = requestAnimationFrame(tick);
+  };
+  sc.raf = requestAnimationFrame(tick);
+}
+
+function stopScroll() {
+  if (!ctx?.scroll) return;
+  ctx.scroll.running = false;
+  cancelAnimationFrame(ctx.scroll.raf);
+}
+
+function updateScrollUi() {
+  const btn = ctx.view.querySelector('#scroll-toggle');
+  if (!btn) return;
+  btn.classList.toggle('on', ctx.scroll.running);
+  btn.textContent = ctx.scroll.running ? '❚❚ Pause' : '▶ Scroll';
+  const song = ctx.byId.get(ctx.session.current);
+  ctx.view.querySelector('#scroll-pct').textContent = `${Math.round((song?.scrollFactor || 1) * 100)} %`;
+}
+
+// ---------- capo / transpose "only for today" ----------
+
+function quickRow(song, role) {
+  const o = ctx.session.overrides[song.id] || {};
+  const capo = o.capo !== undefined ? o.capo : song.capo;
+  const tr = o.transpose !== undefined ? o.transpose : (song.transpose || 0);
+  const step = (field, label, value) => `
+    <div class="quick-item"><span class="muted">${label}</span>
+      <button class="btn small" data-today="${field}" data-d="-1">−</button><b>${value}</b>
+      <button class="btn small" data-today="${field}" data-d="1">+</button></div>`;
+  const moCapo = o.moritzGuitarCapo !== undefined ? o.moritzGuitarCapo : song.moritzGuitarCapo;
+  return `<div class="quick-edit live-quick">
+    <span class="today-label">Nur für heute</span>
+    ${step('capo', 'Capo Sebastian', capo === null || capo === undefined ? '?' : (capo || 'ohne'))}
+    ${step('transpose', 'Transpose', tr > 0 ? '+' + tr : tr)}
+    ${role === 'moritz-gitarre' ? step('moritzGuitarCapo', 'Capo Moritz', moCapo || 'ohne') : ''}
+    ${ctx.session.overrides[song.id] ? '<button class="btn small" id="today-reset">Zurücksetzen</button>' : ''}
+  </div>`;
+}
+
+function bindQuick(song) {
+  if (!song) return;
+  ctx.view.querySelectorAll('[data-today]').forEach((b) => b.addEventListener('click', () => {
+    const field = b.dataset.today;
+    const d = Number(b.dataset.d);
+    const o = ctx.session.overrides[song.id] || {};
+    const cur = o[field] !== undefined ? o[field] : (song[field] ?? 0);
+    o[field] = field === 'transpose'
+      ? Math.max(-11, Math.min(11, (cur || 0) + d))
+      : Math.max(0, Math.min(12, (cur || 0) + d));
+    ctx.session.overrides[song.id] = o;
+    saveSession();
+    renderLive();
+  }));
+  ctx.view.querySelector('#today-reset')?.addEventListener('click', () => {
+    delete ctx.session.overrides[song.id];
+    saveSession();
+    renderLive();
+  });
+}
+
+// ---------- overlays: search and setlist ----------
+
+function openOverlay(kind) {
+  ctx.overlay = kind;
+  renderLive();
+  const input = ctx.view.querySelector('#live-q');
+  if (input) input.focus();
+}
+
+function closeOverlay() {
+  if (!ctx) return;
+  ctx.overlay = null;
+  renderLive();
+}
+
+function renderOverlay() {
+  const box = ctx.view.querySelector('#live-overlay');
+  box.innerHTML = `<div class="add-box">${ctx.overlay === 'search' ? searchHtml() : listHtml()}</div>`;
+  box.addEventListener('click', (e) => { if (e.target === box) closeOverlay(); });
+  box.querySelector('#overlay-close').addEventListener('click', closeOverlay);
+
+  if (ctx.overlay === 'search') {
+    const input = box.querySelector('#live-q');
+    input.addEventListener('input', () => { ctx.query = input.value; fillResults(box); });
+    box.querySelector('#live-tags').addEventListener('click', (e) => {
+      const t = e.target.closest('[data-tag]')?.dataset.tag;
+      if (!t) return;
+      ctx.tags = ctx.tags.includes(t) ? ctx.tags.filter((x) => x !== t) : [...ctx.tags, t];
+      e.target.closest('[data-tag]').classList.toggle('on');
+      fillResults(box);
+    });
+    fillResults(box);
+  } else {
+    box.querySelector('#live-setlist').addEventListener('click', (e) => {
+      const i = e.target.closest('[data-pos]')?.dataset.pos;
+      if (i === undefined) return;
+      ctx.session.pos = Number(i);
+      ctx.overlay = null;
+      setCurrent(ctx.flat[Number(i)].songId);
+    });
+    box.querySelector('#end-gig').addEventListener('click', endGig);
+    box.querySelector('#clear-queue')?.addEventListener('click', () => {
+      ctx.session.queue = [];
+      saveSession();
+      renderLive();
+    });
+  }
+}
+
+// Quick filters for spontaneous blocks: own labels plus tempo and language.
+function filterOptions() {
+  const tags = new Set();
+  for (const s of ctx.songs) for (const t of s.tags || []) tags.add(t);
+  return [...[...tags].sort((a, b) => a.localeCompare(b, 'de')), 'Ruhig', 'Mittel', 'Uptempo', 'Deutsch', 'Englisch'];
+}
+
+function songHasFilter(s, f) {
+  return (s.tags || []).includes(f) || s.tempo === f || s.language === f;
+}
+
+function searchHtml() {
+  return `
+    <div class="add-head">
+      <input type="search" class="search" id="live-q" placeholder="Song suchen …" value="${esc(ctx.query)}"
+             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button class="btn" id="overlay-close">Schließen</button>
+    </div>
+    <div class="chips live-chips" id="live-tags">${filterOptions().map((t) =>
+      `<button class="chip ${ctx.tags.includes(t) ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <ul class="song-list" id="add-results"></ul>`;
+}
+
+function fillResults(box) {
+  const tokens = normalize(ctx.query).split(/\s+/).filter(Boolean);
+  const hits = ctx.songs
+    .filter((s) => tokens.every((t) => normalize(`${s.title} ${s.artist}`).includes(t)))
+    .filter((s) => ctx.tags.every((t) => songHasFilter(s, t)))
+    .sort((a, b) => (a.status === '0' ? 0 : 1) - (b.status === '0' ? 0 : 1)
+      || normalize(a.title).localeCompare(normalize(b.title), 'de'))
+    .slice(0, 100);
+  const list = box.querySelector('#add-results');
+  list.innerHTML = hits.map((s) => `
+    <li class="live-hit">
+      <button class="add-row" data-now="${esc(s.id)}">
+        <span class="song-main"><b>${esc(s.title)}</b><span class="muted">${esc(s.artist)}
+          · ${esc(capoText(s.capo))}${s.durationSec ? ' · ' + formatDuration(s.durationSec) : ''}</span></span>
+        ${isPlayed(s.id) ? '<span class="played">✓ gespielt</span>' : ''}
+      </button>
+      <button class="btn small" data-queue="${esc(s.id)}">Als Nächstes</button>
+    </li>`).join('') || '<li class="empty">Keine Treffer.</li>';
+  list.onclick = (e) => {
+    const now = e.target.closest('[data-now]')?.dataset.now;
+    const queued = e.target.closest('[data-queue]')?.dataset.queue;
+    if (now) {
+      ctx.overlay = null;
+      setCurrent(now);
+    } else if (queued) {
+      ctx.session.queue.push(queued);
+      saveSession();
+      updateBottomBar();
+      toast(`„${ctx.byId.get(queued).title}“ kommt als Nächstes.`);
+      if (!ctx.session.current) { ctx.overlay = null; next(); }
+    }
+  };
+}
+
+function listHtml() {
+  const s = ctx.session;
+  let lastSet = -1;
+  const rows = ctx.flat.map((item, i) => {
+    const song = ctx.byId.get(item.songId);
+    const head = item.setIdx !== lastSet ? `<li class="set-label">${esc(item.setName)}</li>` : '';
+    lastSet = item.setIdx;
+    return `${head}<li><button class="add-row ${i === s.pos ? 'current' : ''}" data-pos="${i}">
+      <span class="num">${i + 1}</span>
+      <span class="song-main"><b>${esc(song?.title ?? item.songId)}</b><span class="muted">${esc(song?.artist ?? '')}</span></span>
+      ${isPlayed(item.songId) ? '<span class="played">✓</span>' : ''}</button></li>`;
+  }).join('');
+  const queue = s.queue.map((id) => `<li class="muted">↳ ${esc(ctx.byId.get(id)?.title ?? id)}</li>`).join('');
+  return `
+    <div class="add-head">
+      <div class="live-list-title"><b>${esc(s.name)}</b>
+        <span class="muted">${s.played.length} gespielt</span></div>
+      <button class="btn" id="overlay-close">Schließen</button>
+    </div>
+    ${queue ? `<div class="card"><b>Warteschlange</b><ul class="plain">${queue}</ul>
+      <button class="btn small" id="clear-queue">Leeren</button></div>` : ''}
+    <ul class="song-list" id="live-setlist">${rows || '<li class="empty">Spontan-Gig ohne Setlist.</li>'}</ul>
+    <button class="btn danger" id="end-gig">Gig beenden</button>`;
+}
+
+/** End a gig; a gig in which nothing was played is not kept. */
+async function finishSession(s) {
+  s.endedAt = new Date().toISOString();
+  s.overrides = {};
+  if (s.played.length) await db.put('sessions', s);
+  else await db.remove('sessions', s.id);
+}
+
+async function endGig() {
+  const s = ctx.session;
+  if (!confirm(`Gig „${s.name}“ beenden? ${s.played.length} Songs wurden als gespielt protokolliert.\n\n„Nur für heute“-Änderungen verfallen.`)) return;
+  await finishSession(s);
+  stopLive();
+  toast('Gig beendet.');
+  location.hash = '#/live';
+  // hashchange does not fire when we are already on #/live
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
