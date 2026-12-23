@@ -491,6 +491,8 @@ function renderOverlay() {
       setCurrent(ctx.flat[Number(i)].songId);
     });
     box.querySelector('#end-gig').addEventListener('click', endGig);
+    // Open with the current song in view instead of at the top of a long list.
+    box.querySelector('.add-row.current')?.scrollIntoView({ block: 'center' });
     box.querySelector('#clear-queue')?.addEventListener('click', () => {
       ctx.session.queue = [];
       saveSession();

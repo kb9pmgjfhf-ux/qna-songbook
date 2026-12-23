@@ -587,3 +587,16 @@ button.card.note { display: block; width: 100%; text-align: left; font: inherit;
 .info-input { width: 100%; max-width: 420px; font: inherit; color: var(--text); background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .info-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+/* Live overlays: the list scrolls by itself, the sheet behind it stays put (iPad) */
+.sheet-overlay { overscroll-behavior: contain; }
+.sheet-overlay .add-box { min-height: 0; overscroll-behavior: contain; }
+#live-setlist, #add-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+#end-gig { margin-top: 12px; flex: none; }
