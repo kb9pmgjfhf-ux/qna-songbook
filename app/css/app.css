@@ -609,3 +609,10 @@ button.card.note { display: block; width: 100%; text-align: left; font: inherit;
 .set-row.gig-played .song-main b { opacity: .7; }
 .overlay-actions { margin-top: 12px; flex: none; justify-content: space-between; }
 .overlay-actions #end-gig { margin-top: 0; }
+
+/* count-in: short flash on every beat */
+.scroll-toggle.beat { animation: beat var(--beat, .6s) linear infinite; }
+@keyframes beat {
+  0%, 18% { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  19%, 100% { background: var(--panel-2); border-color: var(--line); color: var(--text); }
+}

@@ -323,7 +323,8 @@ function renderLive() {
         <button class="live-nav" id="live-prev">‹<span class="lbl"> Zurück</span></button>
         <div class="live-mid">
           ${sheet ? `<div class="scroll-ctl">
-            <button class="live-btn scroll-toggle ${ctx.scroll.running ? 'on' : ''}" id="scroll-toggle">${ctx.scroll.running ? '❚❚ Pause' : '▶ Scroll'}</button>
+            <button class="live-btn scroll-toggle ${ctx.scroll.running ? 'on' : ''} ${beatClass(song)}" id="scroll-toggle"
+              style="${beatStyle(song)}">${scrollLabel(song)}</button>
             <button class="live-btn" data-speed="-1" aria-label="Langsamer">−</button>
             <span class="scroll-pct" id="scroll-pct">${Math.round((base.scrollFactor || 1) * 100)} %</span>
             <button class="live-btn" data-speed="1" aria-label="Schneller">+</button>
@@ -387,9 +388,27 @@ function baseSpeed() {
   return 25 * (getLiveSize() / 22);   // no length known: a calm default
 }
 
+// ---------- count-in: the scroll button blinks in the song's tempo until scrolling starts ----------
+
+function beats(song) {
+  return Boolean(song?.bpm) && !ctx.scroll.running && ctx.scroll.startedSong !== ctx.session.current;
+}
+function beatClass(song) {
+  return beats(song) ? 'beat' : '';
+}
+function beatStyle(song) {
+  return song?.bpm ? `--beat:${(60 / song.bpm).toFixed(3)}s` : '';
+}
+function scrollLabel(song) {
+  if (ctx.scroll.running) return '❚❚ Pause';
+  // "?" = value from Deezer marked as doubtful (maybe double or half the real tempo)
+  return beats(song) ? `▶ ♩ ${Math.round(song.bpm)}${song.bpmCheck ? '?' : ''}` : '▶ Scroll';
+}
+
 function startScroll() {
   const sc = ctx.scroll;
   sc.running = true;
+  sc.startedSong = ctx.session.current;   // no more blinking for this song, even after a pause
   sc.last = performance.now();
   sc.acc = 0;
   const tick = (t) => {
@@ -423,9 +442,10 @@ function stopScroll() {
 function updateScrollUi() {
   const btn = ctx.view.querySelector('#scroll-toggle');
   if (!btn) return;
-  btn.classList.toggle('on', ctx.scroll.running);
-  btn.textContent = ctx.scroll.running ? '❚❚ Pause' : '▶ Scroll';
   const song = ctx.byId.get(ctx.session.current);
+  btn.classList.toggle('on', ctx.scroll.running);
+  btn.classList.toggle('beat', beats(song));
+  btn.textContent = scrollLabel(song);
   ctx.view.querySelector('#scroll-pct').textContent = `${Math.round((song?.scrollFactor || 1) * 100)} %`;
 }
 
