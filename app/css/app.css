@@ -641,3 +641,6 @@ html, body, button, a, input, .live-sheet { touch-action: manipulation; }
   .gig-print td:first-child, .gig-print th:first-child { width: 2.5em; }
   .gig-print tr { break-inside: avoid; }
 }
+.bpm-row { display: flex; gap: 8px; max-width: 420px; }
+.bpm-row .info-input { flex: 1; min-width: 0; }
+#tap { min-width: 96px; }

@@ -290,9 +290,11 @@ export async function songView(view, id) {
       ${row('Features', `<div class="chips" id="feature-chips">${allFeatures.map((f) =>
         `<button class="chip ${(song.features || []).includes(f) ? 'on' : ''}" data-feature="${esc(f)}">${esc(f)}</button>`).join('')}</div>`)}
       <div class="info-pair">
-        ${row('Länge (m:ss)', text('duration', song.durationSec ? formatDuration(song.durationSec) : '', 'inputmode="numeric" placeholder="3:40"'))}
-        ${row('BPM', `${text('bpm', song.bpm ?? '', 'inputmode="numeric"')}
-          <div class="muted small">${song.bpm ? (song.bpmCheck ? `Deezer · ${esc(song.bpmCheck)}` : song.bpmSource === 'manuell' ? 'selbst eingetragen' : 'Vorschlag von Deezer') : ''}</div>`)}
+        ${row('Länge (m:ss)', `${text('duration', song.durationSec ? formatDuration(song.durationSec) : '', 'inputmode="numeric" placeholder="3:40"')}
+          <div class="muted small">${song.durationSec && song.durationNote ? esc(song.durationNote) : ''}</div>`)}
+        ${row('BPM', `<div class="bpm-row">${text('bpm', song.bpm ?? '', 'inputmode="numeric"')}
+            <button class="btn" id="tap" title="Im Takt mindestens 4× tippen">♩ Tap</button></div>
+          <div class="muted small" id="bpm-note">${song.bpm ? `${bpmSourceText(song)}${song.bpmCheck ? ` · ${esc(song.bpmCheck)}` : ''}` : 'Im Takt auf „Tap“ tippen, um das Tempo zu messen.'}</div>`)}
       </div>
       ${row('Gitarre(n) laut Excel', text('guitars', song.guitars))}
       ${song.tabUrl ? row('Sheet-Quelle', `<a href="${esc(song.tabUrl)}" target="_blank" rel="noopener">Ultimate Guitar öffnen</a>`) : ''}
@@ -301,7 +303,45 @@ export async function songView(view, id) {
     </div>`;
   }
 
+  function bpmSourceText(s) {
+    return { manuell: 'selbst eingetragen', acousticbrainz: 'gemessen (AcousticBrainz)' }[s.bpmSource] || 'Vorschlag von Deezer';
+  }
+
+  // Tap tempo: tap along at least 4 times; after a short pause the value is saved.
+  let taps = [];
+  let tapTimer = 0;
+  function onTap() {
+    const now = performance.now();
+    if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+    taps.push(now);
+    taps = taps.slice(-12);
+    const input = view.querySelector('[data-text="bpm"]');
+    const note = view.querySelector('#bpm-note');
+    if (taps.length < 4) {
+      note.textContent = `Weiter tippen … (${taps.length}/4)`;
+    } else {
+      const gaps = taps.slice(1).map((t, i) => t - taps[i]);
+      const bpm = Math.round(60000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length));
+      input.value = bpm;
+      note.textContent = `${bpm} BPM – wird gespeichert, wenn du aufhörst zu tippen.`;
+    }
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => {
+      if (taps.length >= 4) {
+        song.bpm = Number(input.value);
+        song.bpmCheck = null;
+        song.bpmSource = 'manuell';
+        taps = [];
+        save(`Tempo ${song.bpm} BPM gespeichert.`);
+      } else {
+        taps = [];
+        note.textContent = 'Mindestens 4× im Takt tippen.';
+      }
+    }, 2200);
+  }
+
   function bindNotesAndInfo() {
+    view.querySelector('#tap')?.addEventListener('click', onTap);
     const person = getRole() || 'sebastian';
     view.querySelector('#note-open')?.addEventListener('click', () => { noteEditing = true; render(); view.querySelector('#note-text')?.focus(); });
     view.querySelector('#note-cancel')?.addEventListener('click', () => { noteEditing = false; render(); });
@@ -334,6 +374,7 @@ export async function songView(view, id) {
         const m = value.match(/^(\d+):(\d{1,2})$/);
         if (value && !m) { toast('Länge bitte als Minuten:Sekunden, z. B. 3:40', { error: true }); return; }
         song.durationSec = m ? Number(m[1]) * 60 + Number(m[2]) : null;
+        song.durationNote = null;   // own value now
       } else if (field === 'bpm') {
         const n = Math.round(Number(value.replace(',', '.')));
         if (value && !(n > 20 && n < 300)) { toast('BPM bitte als Zahl, z. B. 96', { error: true }); return; }

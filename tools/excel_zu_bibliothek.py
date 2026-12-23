@@ -169,6 +169,20 @@ def main():
                 s['bpm'] = b['bpm']
                 s['bpmCheck'] = b.get('check')
 
+    # gaps filled by tools/luecken_ergaenzen.py (only where the Excel/Deezer had nothing)
+    gaps_file = os.path.join(OUT_DIR, 'luecken.json')
+    if os.path.exists(gaps_file):
+        gaps = json.load(open(gaps_file, encoding='utf-8'))
+        for s in songs:
+            g = gaps.get(s['id']) or {}
+            if not s.get('durationSec') and g.get('durationSec'):
+                s['durationSec'] = g['durationSec']
+                s['durationNote'] = 'Länge der Originalaufnahme'
+            if not s.get('bpm') and g.get('bpm'):
+                s['bpm'] = g['bpm']
+                s['bpmCheck'] = 'gemessen, bitte prüfen'
+                s['bpmSource'] = 'acousticbrainz'
+
     by_id = {s['id']: s for s in songs}
     gigs = {}
     for r in book.get('Auftritte', []):

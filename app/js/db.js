@@ -116,6 +116,8 @@ export async function patchSongs(patch) {
     for (const [k, v] of Object.entries(p)) {
       if (k === 'id' || !allowed.has(k)) continue;
       // mode "add": lists (e.g. labels) are extended, never shortened
+      // mode "fill": only empty fields are filled, nothing you entered is overwritten
+      if (patch.mode === 'fill' && song[k] !== null && song[k] !== undefined && song[k] !== '') continue;
       song[k] = patch.mode === 'add' && Array.isArray(v) ? [...new Set([...(song[k] || []), ...v])] : v;
     }
     store.put(song);
