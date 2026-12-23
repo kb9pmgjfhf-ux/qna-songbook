@@ -252,6 +252,14 @@ async function tidyValues() {
   if (await db.count('songs')) await db.put('meta', { key: 'tidy-1', at: new Date().toISOString() });
 }
 
+// No zooming by the iPad itself: the font size is changed only with A−/A+.
+// Safari ignores "user-scalable=no", so pinch gestures are stopped here and
+// double-tap zoom via CSS (touch-action: manipulation).
+for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
 window.addEventListener('hashchange', render);
 tidyValues().catch((err) => console.warn(err));
 window.addEventListener('rolechange', updateRoleBadge);

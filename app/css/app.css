@@ -616,3 +616,6 @@ button.card.note { display: block; width: 100%; text-align: left; font: inherit;
   0%, 18% { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   19%, 100% { background: var(--panel-2); border-color: var(--line); color: var(--text); }
 }
+
+/* no double-tap zoom anywhere (fast taps on "Weiter" must not zoom) */
+html, body, button, a, input, .live-sheet { touch-action: manipulation; }
