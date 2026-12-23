@@ -148,6 +148,17 @@ async function onImport(e) {
     await importSetlist(data);
     return;
   }
+  if (data?.format === 'qna-neue-songs') {
+    // Adds songs this device does not have yet; existing songs stay exactly as they are.
+    const have = new Set((await db.getAll('songs')).map((x) => x.id));
+    const fresh = (data.songs || []).filter((x) => x?.id && x.title && x.artist && !have.has(x.id));
+    if (!fresh.length) { toast('Alle Songs aus der Datei sind schon vorhanden.'); return; }
+    if (!confirm(`${fresh.length > 1 ? `${fresh.length} neue Songs` : 'Einen neuen Song'} hinzufügen?\n\n${fresh.map((x) => `${x.artist} – ${x.title}`).join('\n')}`)) return;
+    for (const x of fresh) await db.put('songs', x);
+    toast(`${fresh.length} Song${fresh.length > 1 ? 's' : ''} hinzugefügt.`);
+    render();
+    return;
+  }
   if (data?.format === 'qna-ergaenzung') {
     // Adds single fields (e.g. BPM) to existing songs; everything else stays as it is.
     const fields = (data.fields || []).join(', ');

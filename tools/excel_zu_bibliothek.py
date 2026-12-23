@@ -159,6 +159,12 @@ def main():
             }
         songs.append(song)
 
+    # songs added later with tools/song_hinzufuegen.py
+    new_file = os.path.join(OUT_DIR, 'neue-songs.json')
+    if os.path.exists(new_file):
+        known = {s['id'] for s in songs}
+        songs += [s for s in json.load(open(new_file, encoding='utf-8')) if s['id'] not in known]
+
     # BPM from tools/bpm_abrufen.py, if it has been run
     bpm_file = os.path.join(OUT_DIR, 'bpm.json')
     if os.path.exists(bpm_file):
