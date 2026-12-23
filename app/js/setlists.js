@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import { esc, toast, normalize, formatDuration, capoText, shareJson, fileSafe } from './util.js';
 import { ROLES, getRole } from './settings.js';
+import { activeSession } from './live.js';
 
 function newId() {
   return 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -169,6 +170,10 @@ export async function setlistView(view, id) {
   }
   const byId = songMap(songs);
   sessionStorage.setItem('qna.backTo', location.hash);
+  // A gig with this setlist is running: show where we are and the way back.
+  const running = await activeSession();
+  const gig = running?.setlistId === id ? running : null;
+  const played = new Set((gig?.played || []).map((p) => p.songId));
   let addTarget = list.sets.length - 1;
   let addOpen = false;
   let addQuery = '';
@@ -187,11 +192,12 @@ export async function setlistView(view, id) {
         <button class="icon-btn" data-remove="${setIdx}:${idx}" aria-label="Entfernen">✕</button></li>`;
     }
     const capoWarn = s.capo === null || s.capo === undefined || s.capoCheck;
-    return `<li class="set-row" data-id="${esc(sid)}">
+    const now = gig && (gig.posSong ?? gig.current) === sid;
+    return `<li class="set-row ${now ? 'gig-now' : ''} ${played.has(sid) ? 'gig-played' : ''}" data-id="${esc(sid)}">
       <span class="drag" aria-label="Ziehen">⠿</span>
       <span class="num">${number}</span>
       <a class="song-main" href="#/song/${encodeURIComponent(sid)}">
-        <b>${esc(s.title)}</b><span class="muted">${esc(s.artist)}</span></a>
+        <b>${esc(s.title)}${played.has(sid) ? ' <span class="played">✓</span>' : ''}</b><span class="muted">${esc(s.artist)}</span></a>
       <span class="song-badges">
         <span class="badge ${capoWarn ? 'warn' : ''}">${esc(capoText(s.capo))}${s.capoCheck && s.capo != null ? ' ?' : ''}</span>
         <span class="dur muted">${esc(formatDuration(s.durationSec))}</span>
@@ -204,7 +210,9 @@ export async function setlistView(view, id) {
     const total = duration(allIds(list), byId);
     let number = 0;
     view.innerHTML = `
-      <a href="#/setlists" class="back">‹ Setlists</a>
+      ${gig ? `<a href="#/live" class="gig-banner">▶ Gig läuft – <b>zurück zum Gig</b>
+        <span>Änderungen gelten sofort. ✓ = schon gespielt, gelb = aktueller Song.</span></a>`
+        : '<a href="#/setlists" class="back">‹ Setlists</a>'}
       <div class="list-head">
         <input class="title-input" id="list-name" value="${esc(list.name)}" aria-label="Name der Setlist">
         <input type="date" class="date-input" id="list-date" value="${esc(list.date || '')}" aria-label="Datum">

@@ -108,6 +108,7 @@ async function runLive(view, session) {
     songs,
     byId: new Map(songs.map((s) => [s.id, s])),
     flat: flatten(setlist),
+    setlistName: setlist?.name || null,
     overlay: null,           // 'search' | 'list' | null
     quickOpen: false,
     query: '',
@@ -115,6 +116,7 @@ async function runLive(view, session) {
     scroll: { running: false, raf: 0, last: 0, acc: 0, saveTimer: 0 },
     renderedSong: null,
   };
+  anchorPosition();
   document.body.classList.add('live-mode');
   requestWakeLock();
   renderLive();
@@ -140,7 +142,25 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function saveSession() {
+  // Remember which setlist song the position points to, so it survives edits of the setlist.
+  ctx.session.posSong = ctx.flat[ctx.session.pos]?.songId ?? ctx.session.posSong ?? null;
   return db.put('sessions', ctx.session);
+}
+
+/**
+ * The setlist may have been edited during the gig (songs moved, added, a set added).
+ * Find the song the position pointed to again; if it is gone, stay at the same place.
+ */
+function anchorPosition() {
+  const s = ctx.session;
+  const target = s.posSong ?? s.current;
+  if (ctx.flat[s.pos]?.songId === target) return;
+  let best = -1;
+  ctx.flat.forEach((item, i) => {
+    if (item.songId === target && (best < 0 || Math.abs(i - s.pos) < Math.abs(best - s.pos))) best = i;
+  });
+  if (best >= 0) s.pos = best;
+  else s.pos = Math.max(0, Math.min(s.pos, ctx.flat.length - 1));
 }
 
 /** Song with today's override applied (never saved to the library). */
@@ -491,6 +511,11 @@ function renderOverlay() {
       setCurrent(ctx.flat[Number(i)].songId);
     });
     box.querySelector('#end-gig').addEventListener('click', endGig);
+    box.querySelector('#edit-setlist')?.addEventListener('click', async () => {
+      await saveSession();
+      // The gig keeps running; "Zurück zum Gig" in the editor (or the Live tab) continues it.
+      location.hash = `#/setlist/${encodeURIComponent(ctx.session.setlistId)}`;
+    });
     // Open with the current song in view instead of at the top of a long list.
     box.querySelector('.add-row.current')?.scrollIntoView({ block: 'center' });
     box.querySelector('#clear-queue')?.addEventListener('click', () => {
@@ -580,7 +605,10 @@ function listHtml() {
     ${queue ? `<div class="card"><b>Warteschlange</b><ul class="plain">${queue}</ul>
       <button class="btn small" id="clear-queue">Leeren</button></div>` : ''}
     <ul class="song-list" id="live-setlist">${rows || '<li class="empty">Spontan-Gig ohne Setlist.</li>'}</ul>
-    <button class="btn danger" id="end-gig">Gig beenden</button>`;
+    <div class="btn-row overlay-actions">
+      ${s.setlistId ? '<button class="btn" id="edit-setlist">Setlist bearbeiten</button>' : ''}
+      <button class="btn danger" id="end-gig">Gig beenden</button>
+    </div>`;
 }
 
 /** End a gig; a gig in which nothing was played is not kept. */
