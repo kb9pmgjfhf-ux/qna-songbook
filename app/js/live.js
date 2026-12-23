@@ -1,7 +1,7 @@
 // Live mode: big sheet, page turning by tap or Bluetooth pedal, instant search,
 // "play next" queue, played-song log and capo/transpose "only for today".
 import * as db from './db.js';
-import { esc, toast, normalize, formatDuration, capoText } from './util.js';
+import { esc, toast, normalize, formatDuration, capoText, isLight, toggleTheme } from './util.js';
 import { getRole } from './settings.js';
 import { viewFor, transposeKey, instrumentRole } from './chords.js';
 import { getNote } from './notes.js';
@@ -117,11 +117,14 @@ async function runLive(view, session) {
   anchorPosition();
   document.body.classList.add('live-mode');
   requestWakeLock();
+  clearInterval(clockTimer);
+  clockTimer = setInterval(updateClock, 20000);
   renderLive();
   if (!session.current) openOverlay('search');
 }
 
 export function stopLive() {
+  clearInterval(clockTimer);
   stopScroll();
   ctx = null;
   clearTimeout(playedTimer);
@@ -171,20 +174,88 @@ function isPlayed(id) {
   return ctx.session.played.some((p) => p.songId === id);
 }
 
-function nextLabel() {
+function nextSong() {
   const s = ctx.session;
-  if (s.queue.length) return ctx.byId.get(s.queue[0])?.title;
-  const item = ctx.flat[s.pos + 1];
-  return item ? ctx.byId.get(item.songId)?.title : null;
+  const id = s.queue.length ? s.queue[0] : ctx.flat[s.pos + 1]?.songId;
+  const song = id && ctx.byId.get(id);
+  return song ? effectiveSong(song) : null;
+}
+
+/** What changes for this person with the next song: capo, or bass/guitar for Moritz. */
+function nextHint(next) {
+  if (!next) return null;
+  const person = getRole() || 'sebastian';
+  const cur = ctx.byId.get(ctx.session.current);
+  const curSong = cur ? effectiveSong(cur) : null;
+  if (person === 'sebastian') {
+    const text = next.capo === null || next.capo === undefined ? 'Capo ?' : next.capo ? `Capo ${next.capo}` : 'ohne Capo';
+    const changed = !curSong || (curSong.capo ?? null) !== (next.capo ?? null);
+    return { text, changed };
+  }
+  const role = instrumentRole(next, person);
+  const curRole = curSong ? instrumentRole(curSong, person) : role;
+  const moCapo = next.moritzGuitarCapo || 0;
+  const text = role === 'moritz-gitarre' ? `Gitarre${moCapo ? ` · Capo ${moCapo}` : ''}` : 'Bass';
+  const changed = role !== curRole || (role === 'moritz-gitarre' && (curSong?.moritzGuitarCapo || 0) !== moCapo);
+  return changed ? { text, changed } : null;   // Moritz: only when something changes
+}
+
+function nextButtonHtml() {
+  const next = nextSong();
+  if (!next) return 'Weiter ›';
+  const hint = nextHint(next);
+  // hint before the title: on long titles the end gets cut off, the capo must stay visible
+  return `${hint ? `<span class="next-hint ${hint.changed ? 'chg' : ''}">${esc(hint.text)}</span> ` : 'Nächster: '}<b>${esc(next.title)}</b> ›`;
+}
+
+// ---------- set clock: time since the set began and planned time left ----------
+
+let clockTimer = 0;
+
+/** Remember when the current set began (first song of a set shown). Returns true if changed. */
+function trackSetClock() {
+  const s = ctx.session;
+  const item = ctx.flat[s.pos];
+  if (!item || item.songId !== s.current) return false;
+  if (s.setClock?.idx === item.setIdx) return false;
+  s.setClock = { idx: item.setIdx, at: new Date().toISOString() };
+  return true;
+}
+
+function setClockText() {
+  const s = ctx.session;
+  const item = ctx.flat[s.pos];
+  if (!item || !s.setClock || s.setClock.idx !== item.setIdx) return '';
+  const since = Math.max(0, Math.floor((Date.now() - Date.parse(s.setClock.at)) / 60000));
+  const from = item.songId === s.current ? s.pos : s.pos + 1;
+  let sec = 0;
+  let guessed = 0;
+  for (let i = from; i < ctx.flat.length && ctx.flat[i].setIdx === item.setIdx; i++) {
+    const d = ctx.byId.get(ctx.flat[i].songId)?.durationSec;
+    if (d) sec += d; else { sec += 210; guessed++; }   // unknown length: count 3:30
+  }
+  const left = Math.round(sec / 60);
+  const name = ctx.flat.some((x) => x.setIdx !== item.setIdx) ? `${item.setName}: ` : '';
+  return `${name}seit ${since} min · noch ${guessed ? '~' : ''}${left} min`;
+}
+
+function updateClock() {
+  const el = ctx?.view.querySelector('.live-clock');
+  if (el) el.textContent = setClockText();
+}
+
+function bottomInfo(song) {
+  const s = ctx.session;
+  return [ctx.flat.length ? `${s.pos + 1}/${ctx.flat.length}` : '', s.queue.length ? `${s.queue.length} in Warteschlange` : '',
+    song?.bpm ? `♩ ${Math.round(song.bpm)}` : ''].filter(Boolean).join(' · ');
 }
 
 function updateBottomBar() {
-  const btn = ctx.view.querySelector('#live-next');
-  const label = nextLabel();
-  btn.innerHTML = label ? `Nächster: <b>${esc(label)}</b> ›` : 'Weiter ›';
-  const info = ctx.view.querySelector('.live-bottom .muted');
-  const q = ctx.session.queue.length;
-  info.textContent = (ctx.flat.length ? `${ctx.session.pos + 1}/${ctx.flat.length}` : '') + (q ? ` · ${q} in Warteschlange` : '');
+  ctx.view.querySelector('#live-next').innerHTML = nextButtonHtml();
+  const song = ctx.byId.get(ctx.session.current);
+  const info = ctx.view.querySelector('.live-bottom .live-info');
+  if (info) info.textContent = bottomInfo(song);
+  updateClock();
 }
 
 function schedulePlayed() {
@@ -262,6 +333,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 function renderLive() {
+  if (trackSetClock()) saveSession();
   if (!ctx) return;
   const { view, session } = ctx;
   const person = getRole() || 'sebastian';
@@ -272,9 +344,7 @@ function renderLive() {
   const v = song ? viewFor(song, role) : null;
   const sheet = song?.sheet ? renderSheet(song.sheet, v.shift) : null;
   const soundingKey = song?.sheet ? transposeKey(originalKey(song.sheet), v.sounding) : null;
-  const posInfo = ctx.flat.length ? `${session.pos + 1}/${ctx.flat.length}` : '';
   const offList = song && ctx.flat[session.pos]?.songId !== song.id;
-  const upcoming = nextLabel();
 
   let capoLabel = '';
   if (song) {
@@ -303,6 +373,7 @@ function renderLive() {
             ${esc(capoLabel)}${override ? ' · heute' : ''}</button>` : ''}
         ${song && person === 'moritz' ? `<button class="live-btn instr" id="live-instr" title="Bass/Gitarre für diesen Song">
           ${role === 'moritz-gitarre' ? 'Gitarre' : 'Bass'}</button>` : ''}
+        <button class="live-btn" id="live-theme" aria-label="Hell/Dunkel" title="Hell für draußen / Dunkel">${isLight() ? '☾' : '☀︎'}</button>
         <button class="live-btn" data-size="-1" aria-label="Schrift kleiner">A−</button>
         <button class="live-btn" data-size="1" aria-label="Schrift größer">A+</button>
         <button class="live-btn" id="live-search" aria-label="Suchen">🔍</button>
@@ -327,9 +398,10 @@ function renderLive() {
             <span class="scroll-pct" id="scroll-pct">${Math.round((base.scrollFactor || 1) * 100)} %</span>
             <button class="live-btn" data-speed="1" aria-label="Schneller">+</button>
           </div>` : ''}
-          <span class="muted">${esc([posInfo, session.queue.length ? `${session.queue.length} in Warteschlange` : '', song?.bpm ? `♩ ${Math.round(song.bpm)}` : ''].filter(Boolean).join(' · '))}</span>
+          <span class="muted live-info">${esc(bottomInfo(song))}</span>
+          <span class="muted live-clock">${esc(setClockText())}</span>
         </div>
-        <button class="live-nav next" id="live-next">${upcoming ? `Nächster: <b>${esc(upcoming)}</b> ›` : 'Weiter ›'}</button>
+        <button class="live-nav next" id="live-next">${nextButtonHtml()}</button>
       </footer>
       ${ctx.overlay ? '<div class="sheet-overlay live-overlay" id="live-overlay"></div>' : ''}
     </div>`;
@@ -337,6 +409,10 @@ function renderLive() {
   view.querySelector('#live-prev').addEventListener('click', prev);
   view.querySelector('#live-next').addEventListener('click', next);
   view.querySelector('#live-search').addEventListener('click', () => openOverlay('search'));
+  view.querySelector('#live-theme').addEventListener('click', (e) => {
+    toggleTheme();
+    e.currentTarget.textContent = isLight() ? '☾' : '☀︎';
+  });
   view.querySelector('#live-list').addEventListener('click', () => openOverlay('list'));
   view.querySelector('#live-exit').addEventListener('click', () => { location.hash = '#/bibliothek'; });
   view.querySelector('#live-instr')?.addEventListener('click', async () => {

@@ -1,7 +1,7 @@
 // QNA Songbook – app shell: simple hash router and the first views.
 import * as db from './db.js';
 import { ROLES, getRole, setRole } from './settings.js';
-import { esc, toast, shareJson } from './util.js';
+import { esc, toast, shareJson, applyTheme, isLight, toggleTheme } from './util.js';
 import { libraryView, songView } from './library.js';
 import { setlistsView, setlistView, importSetlist } from './setlists.js';
 import { liveView, stopLive } from './live.js';
@@ -15,6 +15,31 @@ const view = document.getElementById('view');
 function updateRoleBadge() {
   const role = getRole();
   document.getElementById('role-badge').textContent = role ? ROLES[role].label : '';
+}
+
+// ---------- backup reminder ----------
+
+const BACKUP_DAYS = 7;
+
+function backupState() {
+  const last = localStorage.getItem('qna.lastBackup');
+  const change = localStorage.getItem('qna.lastChange');
+  const changed = Boolean(change && (!last || change > last));
+  const days = last ? Math.floor((Date.now() - Date.parse(last)) / 86400000) : null;
+  return { last, changed, days, due: changed && (days === null || days >= BACKUP_DAYS) };
+}
+
+function updateBackupDot() {
+  document.querySelector('[data-route="einstellungen"]')?.classList.toggle('needs-backup', backupState().due);
+}
+
+function backupText() {
+  const b = backupState();
+  const when = b.last
+    ? `Letztes Backup: ${new Date(b.last).toLocaleDateString('de-DE')} (${b.days === 0 ? 'heute' : b.days === 1 ? 'gestern' : `vor ${b.days} Tagen`})`
+    : 'Noch kein Backup von diesem Gerät.';
+  if (b.due) return `<div class="notice">⚠︎ ${when} – seitdem wurde etwas geändert. Bitte ein Backup exportieren und z. B. im iCloud-Ordner sichern.</div>`;
+  return `<p class="muted">${when}${b.changed ? ' · seitdem geändert' : ''}</p>`;
 }
 
 function stat(value, label) {
@@ -45,6 +70,15 @@ async function settingsView() {
 
     <div id="remarks"></div>
 
+    <h2>Darstellung</h2>
+    <div class="card">
+      <div class="segmented" id="theme-choice">
+        <button data-theme="dark" class="${isLight() ? '' : 'on'}">Dunkel</button>
+        <button data-theme="light" class="${isLight() ? 'on' : ''}">Hell (für draußen)</button>
+      </div>
+      <p class="muted">Gilt nur für dieses Gerät. Im Live-Modus umschalten mit ☀︎ oben.</p>
+    </div>
+
     <h2>Daten</h2>
     <div class="card">
       <div class="stats">
@@ -65,6 +99,7 @@ async function settingsView() {
         </label>
         <button class="btn" id="export-btn" ${songCount ? '' : 'disabled'}>Backup exportieren</button>
       </div>
+      ${backupText()}
       <p class="muted">Import ersetzt die komplette Bibliothek auf diesem Gerät.
         Vorher am besten ein Backup exportieren.</p>
     </div>
@@ -85,6 +120,10 @@ async function settingsView() {
   document.getElementById('import-file').addEventListener('change', onImport);
   renderRemarks();
   document.getElementById('export-btn').addEventListener('click', onExport);
+  document.querySelectorAll('#theme-choice button').forEach((b) => b.addEventListener('click', () => {
+    if ((b.dataset.theme === 'light') !== isLight()) toggleTheme();
+    document.querySelectorAll('#theme-choice button').forEach((x) => x.classList.toggle('on', x === b));
+  }));
 }
 
 // Shows which key a Bluetooth pedal sends (only while the settings page is open).
@@ -189,6 +228,7 @@ async function onImport(e) {
     const local = new Map((await db.getAll('songs')).map((x) => [x.id, x]));
     data.songs = data.songs.map((x) => mergeIncoming(x, local.get(x.id)));
     await db.replaceLibrary(data);
+    localStorage.setItem('qna.lastBackup', new Date().toISOString());   // the imported file is the backup
     // Ask the browser to keep our data (protects against automatic cleanup).
     if (navigator.storage?.persist) await navigator.storage.persist();
     toast(`${data.songs.length} Songs importiert.`);
@@ -200,7 +240,12 @@ async function onImport(e) {
 
 async function onExport() {
   const day = new Date().toISOString().slice(0, 10);
-  await shareJson(`QNA-Bibliothek-${day}.json`, await db.exportLibrary());
+  const ok = await shareJson(`QNA-Bibliothek-${day}.json`, await db.exportLibrary());
+  if (ok) {
+    localStorage.setItem('qna.lastBackup', new Date().toISOString());
+    updateBackupDot();
+    if (location.hash === '#/einstellungen') render();
+  }
 }
 
 // ---------- router ----------
@@ -215,7 +260,10 @@ const routes = {
   einstellungen: settingsView,
 };
 
+applyTheme();
+
 async function render() {
+  updateBackupDot();
   const [first, ...params] = location.hash.replace(/^#\/?/, '').split('/');
   let name = first;
   if (!(name in routes)) name = getRole() ? 'bibliothek' : 'einstellungen';

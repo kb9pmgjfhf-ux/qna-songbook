@@ -55,7 +55,13 @@ export async function get(store, key) {
   return request(db.transaction(store).objectStore(store).get(key));
 }
 
+/** Time of the last change to the user's data, for the backup reminder. */
+export function markChanged() {
+  localStorage.setItem('qna.lastChange', new Date().toISOString());
+}
+
 export async function put(store, value) {
+  if (store !== 'meta') markChanged();
   const db = await open();
   const tx = db.transaction(store, 'readwrite');
   tx.objectStore(store).put(value);

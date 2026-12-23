@@ -10,6 +10,8 @@
   --accent-text: #1a1408;
   --danger: #e5675c;
   --ok: #6cc08b;
+  --blue: #8fb8ff;
+  --blue-text: #0d1a2e;
   --radius: 12px;
   --tap: 48px;
   font-size: 17px;
@@ -231,7 +233,7 @@ p { line-height: 1.5; }
 }
 .badge.warn { color: var(--accent); }
 .badge.tag { color: var(--ok); }
-.badge.status-A { color: #8fb8ff; }
+.badge.status-A { color: var(--blue); }
 .badge.status-B, .badge.status-Z { color: var(--muted); border: 1px dashed var(--line); }
 .dur { font-size: .85rem; min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
 
@@ -511,7 +513,7 @@ body.live-mode .view { max-width: none; padding: 0; }
   font: inherit;
   cursor: pointer;
 }
-.capo-big.today { background: #8fb8ff; color: #0d1a2e; }
+.capo-big.today { background: var(--blue); color: var(--blue-text); }
 .live-nav {
   min-height: 56px;
   padding: 0 20px;
@@ -527,7 +529,7 @@ body.live-mode .view { max-width: none; padding: 0; }
 .live-remark { padding: 8px 16px; background: rgba(242, 181, 68, .12); color: var(--accent); }
 .live-remark.warn { background: transparent; border-bottom: 1px solid var(--line); }
 .live-quick { margin: 0; border-radius: 0; border-width: 0 0 1px; }
-.today-label { color: #8fb8ff; font-weight: 600; }
+.today-label { color: var(--blue); font-weight: 600; }
 .live-sheet {
   flex: 1;
   overflow-y: auto;
@@ -555,7 +557,7 @@ ul.plain { list-style: none; padding: 0; margin: 8px 0; }
 .add-row .song-main { flex: 1; min-width: 0; }
 .role-group { display: flex; flex-wrap: wrap; gap: 8px; }
 .instr-switch button { padding: 0 14px; }
-.live-btn.instr { padding: 0 12px; color: #8fb8ff; font-weight: 600; }
+.live-btn.instr { padding: 0 12px; color: var(--blue); font-weight: 600; }
 .live-mid { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .scroll-ctl { display: flex; align-items: center; gap: 6px; }
 .scroll-toggle { padding: 0 14px; }
@@ -658,3 +660,33 @@ html, body, button, a, input, .live-sheet { touch-action: manipulation; }
 #paste-text { width: 100%; min-height: 34vh; margin: 8px 0; font: 14px/1.4 ui-monospace, Menlo, monospace;
   color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 .paste-preview { font-size: 14px; max-height: none; }
+
+/* next song: capo / instrument hint */
+.next-hint { display: inline-block; margin-right: 4px; padding: 1px 8px; border-radius: 6px; font-size: .9em;
+  background: rgba(0, 0, 0, .12); font-weight: 600; }
+.next-hint.chg { background: var(--accent-text); color: var(--accent); }
+
+/* backup reminder: dot on the settings tab */
+nav a.needs-backup { position: relative; }
+nav a.needs-backup::after { content: ''; position: absolute; top: 4px; right: 2px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--warn, #e0a030); }
+
+/* light theme: for daylight (outdoor ceremonies, receptions). Darker accent for contrast on white. */
+:root.light {
+  --bg: #ffffff;
+  --panel: #f3f3f1;
+  --panel-2: #e4e4e0;
+  --line: #c9c9c3;
+  --text: #111111;
+  --muted: #5c5f66;
+  --accent: #a85a00;
+  --accent-text: #ffffff;
+  --danger: #c0392b;
+  --ok: #23824a;
+  --blue: #1f5fbf;
+  --blue-text: #ffffff;
+}
+:root.light .live-remark { background: rgba(168, 90, 0, .10); }
+:root.light .scroll-toggle.on { color: #fff; }
+:root.light .sheet .ch { font-weight: 800; }
+.live-clock { font-size: .8rem; } .live-clock:empty { display: none; }

@@ -79,3 +79,20 @@ export async function shareFile(name, text, type) {
 export function fileSafe(text) {
   return String(text || '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Setlist';
 }
+
+// ---------- light / dark ----------
+
+export function isLight() {
+  return localStorage.getItem('qna.theme') === 'light';
+}
+
+export function applyTheme() {
+  const light = isLight();
+  document.documentElement.classList.toggle('light', light);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f3f3f1' : '#14161a');
+}
+
+export function toggleTheme() {
+  localStorage.setItem('qna.theme', isLight() ? 'dark' : 'light');
+  applyTheme();
+}
