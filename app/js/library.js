@@ -8,7 +8,8 @@ import { renderSheet, originalKey } from './sheet.js';
 
 const DECADES = ['50er', '60er', '70er', '80er', '90er', '00er', '10er', '20er'];
 const TEMPOS = ['Ruhig', 'Mittel', 'Uptempo'];
-const SUGGESTED_TAGS = ['Hochzeit', 'Trauung', 'Sektempfang', 'Party', 'Kneipe', 'Erster Tanz', 'Ruhiger', 'Deutsch'];
+// Tempo and language have their own fields and filters, so they are no labels.
+const SUGGESTED_TAGS = ['Trauung', 'Sektempfang', 'Erster Tanz', 'Party', 'Mitsingen', 'Kneipe', 'Heikler Text'];
 
 // Filter groups: within a group options are OR, between groups AND.
 const GROUPS = [

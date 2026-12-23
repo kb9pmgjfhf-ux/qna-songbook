@@ -113,7 +113,11 @@ export async function patchSongs(patch) {
   for (const p of patch.songs || []) {
     const song = await request(store.get(p.id));
     if (!song) continue;
-    for (const [k, v] of Object.entries(p)) if (k !== 'id' && allowed.has(k)) song[k] = v;
+    for (const [k, v] of Object.entries(p)) {
+      if (k === 'id' || !allowed.has(k)) continue;
+      // mode "add": lists (e.g. labels) are extended, never shortened
+      song[k] = patch.mode === 'add' && Array.isArray(v) ? [...new Set([...(song[k] || []), ...v])] : v;
+    }
     store.put(song);
     changed++;
   }

@@ -150,7 +150,9 @@ async function onImport(e) {
   if (data?.format === 'qna-ergaenzung') {
     // Adds single fields (e.g. BPM) to existing songs; everything else stays as it is.
     const fields = (data.fields || []).join(', ');
-    if (!confirm(`${data.songs.length} Songs um „${fields}“ ergänzen? Alles andere bleibt unverändert.`)) return;
+    const what = data.mode === 'add' ? `${data.songs.length} Songs „${fields}“ hinzufügen? Vorhandene bleiben erhalten, alles andere unverändert.`
+      : `${data.songs.length} Songs um „${fields}“ ergänzen? Alles andere bleibt unverändert.`;
+    if (!confirm(what)) return;
     try {
       const n = await db.patchSongs(data);
       toast(`${n} Songs ergänzt.`);
