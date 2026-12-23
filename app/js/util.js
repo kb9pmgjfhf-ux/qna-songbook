@@ -50,8 +50,13 @@ export function capoText(capo) {
  * otherwise a normal download. Returns false if the user cancelled.
  */
 export async function shareJson(name, data) {
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const file = new File([blob], name, { type: 'application/json' });
+  return shareFile(name, JSON.stringify(data), 'application/json');
+}
+
+/** Same for any text file (e.g. CSV). */
+export async function shareFile(name, text, type) {
+  const blob = new Blob([text], { type });
+  const file = new File([blob], name, { type });
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: name });

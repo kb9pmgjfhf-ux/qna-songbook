@@ -619,3 +619,25 @@ button.card.note { display: block; width: 100%; text-align: left; font: inherit;
 
 /* no double-tap zoom anywhere (fast taps on "Weiter" must not zoom) */
 html, body, button, a, input, .live-sheet { touch-action: manipulation; }
+
+/* gig log */
+.gig-place { margin: 4px 0 12px; max-width: 100%; }
+.gig-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.gig-row .song-main { flex: 1; }
+.free-entry { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); margin-top: 8px; flex: none; }
+.print-only { display: none; }
+@media print {
+  @page { margin: 18mm; }
+  body { background: #fff !important; color: #000 !important; }
+  .topbar, .no-print, #toast, .sheet-overlay { display: none !important; }
+  .view { padding: 0 !important; max-width: none !important; }
+  .print-only { display: block; }
+  .gig-print { font: 11pt -apple-system, Helvetica, Arial, sans-serif; color: #000; }
+  .gig-print h1 { font-size: 18pt; margin: 0 0 6pt; color: #000; }
+  .gig-print p { margin: 0 0 12pt; line-height: 1.4; }
+  .gig-print table { width: 100%; border-collapse: collapse; }
+  .gig-print th, .gig-print td { text-align: left; padding: 4pt 6pt; border-bottom: .5pt solid #999; vertical-align: top; }
+  .gig-print th { border-bottom: 1pt solid #000; }
+  .gig-print td:first-child, .gig-print th:first-child { width: 2.5em; }
+  .gig-print tr { break-inside: avoid; }
+}

@@ -5,6 +5,7 @@ import { esc, toast, normalize, formatDuration, capoText } from './util.js';
 import { getRole } from './settings.js';
 import { viewFor, transposeKey, instrumentRole } from './chords.js';
 import { getNote } from './notes.js';
+import { gigListHtml } from './gigs.js';
 import { renderSheet, originalKey } from './sheet.js';
 
 const PLAYED_AFTER_MS = 45 * 1000;   // a song counts as played after 45 s on screen
@@ -77,7 +78,6 @@ export async function liveView(view, action, param) {
 async function startPage(view) {
   const [lists, sessions] = await Promise.all([db.getAll('setlists'), db.getAll('sessions')]);
   lists.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'de'));
-  const recent = sessions.filter((s) => s.endedAt).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 5);
   view.innerHTML = `
     <h1>Live</h1>
     <p class="muted">Setlist wählen, um den Gig zu starten. Gespielte Songs werden automatisch protokolliert.</p>
@@ -90,9 +90,7 @@ async function startPage(view) {
           <span class="muted">${l.sets.reduce((n, s) => n + s.songIds.length, 0)} Songs</span></span>
         <span class="add-mark">Starten ›</span></a></li>`).join('')}
     </ul>
-    ${recent.length ? `<h2>Letzte Gigs</h2><div class="card">${recent.map((s) => `
-      <div>${esc(new Date(s.startedAt).toLocaleDateString('de-DE'))} · ${esc(s.name)}
-        <span class="muted">· ${s.played.length} Songs gespielt</span></div>`).join('')}</div>` : ''}`;
+    ${gigListHtml(sessions)}`;
 }
 
 // ---------- running gig ----------
@@ -644,6 +642,11 @@ async function endGig() {
   if (!confirm(`Gig „${s.name}“ beenden? ${s.played.length} Songs wurden als gespielt protokolliert.\n\n„Nur für heute“-Änderungen verfallen.`)) return;
   await finishSession(s);
   stopLive();
+  if (s.played.length) {   // straight to the log, to check it and save it for the GEMA
+    toast('Gig beendet. Hier ist das Protokoll.');
+    location.hash = `#/gig/${encodeURIComponent(s.id)}`;
+    return;
+  }
   toast('Gig beendet.');
   location.hash = '#/live';
   // hashchange does not fire when we are already on #/live

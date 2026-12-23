@@ -5,6 +5,7 @@ import { esc, toast, shareJson } from './util.js';
 import { libraryView, songView } from './library.js';
 import { setlistsView, setlistView, importSetlist } from './setlists.js';
 import { liveView, stopLive } from './live.js';
+import { gigView } from './gigs.js';
 import { splitRemark, mergeIncoming } from './notes.js';
 
 const view = document.getElementById('view');
@@ -198,6 +199,7 @@ const routes = {
   setlists: () => setlistsView(view),
   setlist: (id) => setlistView(view, decodeURIComponent(id || '')),
   live: (action, param) => liveView(view, action, param),
+  gig: (id) => gigView(view, decodeURIComponent(id || '')),
   einstellungen: settingsView,
 };
 
@@ -205,7 +207,7 @@ async function render() {
   const [first, ...params] = location.hash.replace(/^#\/?/, '').split('/');
   let name = first;
   if (!(name in routes)) name = getRole() ? 'bibliothek' : 'einstellungen';
-  const tab = { song: 'bibliothek', setlist: 'setlists' }[name] || name;
+  const tab = { song: 'bibliothek', setlist: 'setlists', gig: 'live' }[name] || name;
   document.querySelectorAll('.tabs a').forEach((a) => {
     a.classList.toggle('active', a.dataset.route === tab);
   });
