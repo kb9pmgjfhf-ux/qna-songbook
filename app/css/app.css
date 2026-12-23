@@ -644,3 +644,17 @@ html, body, button, a, input, .live-sheet { touch-action: manipulation; }
 .bpm-row { display: flex; gap: 8px; max-width: 420px; }
 .bpm-row .info-input { flex: 1; min-width: 0; }
 #tap { min-width: 96px; }
+
+/* new song + paste sheet */
+.lib-head #new-song { flex: none; }
+.sheet-overlay.center { justify-content: center; align-items: flex-start; padding-top: 10vh; }
+.add-box.dialog { height: auto; width: min(460px, 94vw); border: 1px solid var(--line); border-radius: var(--radius); gap: 10px; }
+.add-box.dialog h2 { margin: 0 0 4px; }
+.add-box.dialog .info-input { max-width: none; }
+.no-sheet { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.paste-box { width: min(900px, 100%); overflow-y: auto; }
+.paste-box .add-head { align-items: center; }
+.paste-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#paste-text { width: 100%; min-height: 34vh; margin: 8px 0; font: 14px/1.4 ui-monospace, Menlo, monospace;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.paste-preview { font-size: 14px; max-height: none; }

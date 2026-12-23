@@ -240,10 +240,11 @@ if ('serviceWorker' in navigator
 
 // One-time cleanup of a few uneven values that came from the Excel.
 async function tidyValues() {
-  if (await db.get('meta', 'tidy-1')) return;
+  if (await db.get('meta', 'tidy-2')) return;
   const map = {
     vocals: { 'Sebastian (solo)': 'Sebastian', 'Moritz ?': 'Moritz' },
     rehearsal: { 'Bei gelegenheit': 'Mittel', 'Bei Gelegenheit': 'Mittel' },
+    language: { 'Deutsch (Pfälzisch)': 'Deutsch' },
   };
   for (const song of await db.getAll('songs')) {
     let changed = false;
@@ -252,7 +253,7 @@ async function tidyValues() {
     }
     if (changed) await db.put('songs', song);
   }
-  if (await db.count('songs')) await db.put('meta', { key: 'tidy-1', at: new Date().toISOString() });
+  if (await db.count('songs')) await db.put('meta', { key: 'tidy-2', at: new Date().toISOString() });
 }
 
 // No zooming by the iPad itself: the font size is changed only with A−/A+.

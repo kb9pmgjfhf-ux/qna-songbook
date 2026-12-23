@@ -133,7 +133,7 @@ def main():
             'guitars': real_names(r.get('Gitarre(n)')),
             'features': split_list(r.get('Features')),
             'tempo': r.get('Tempo (Vorschlag)'),
-            'language': r.get('Sprache (Vorschlag)'),
+            'language': {'Deutsch (Pfälzisch)': 'Deutsch'}.get(r.get('Sprache (Vorschlag)'), r.get('Sprache (Vorschlag)')),
             'decade': r.get('Jahrzehnt (Vorschlag)'),
             'rehearsal': {'Bei gelegenheit': 'Mittel', 'Bei Gelegenheit': 'Mittel'}.get(r.get('Probebedarf (Stand Hochzeit Hagens)'), r.get('Probebedarf (Stand Hochzeit Hagens)')),
             'remark': real_names(remark),

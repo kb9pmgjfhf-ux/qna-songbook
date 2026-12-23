@@ -5,6 +5,7 @@ import { ROLES, getRole, setRole, getSheetSize, setSheetSize } from './settings.
 import { viewFor, transposeKey, instrumentRole, moritzInstrument } from './chords.js';
 import { PERSONS, getNote, setNote, splitRemark } from './notes.js';
 import { renderSheet, originalKey } from './sheet.js';
+import { convertPaste, plainText, countChords } from './paste.js';
 
 const DECADES = ['50er', '60er', '70er', '80er', '90er', '00er', '10er', '20er'];
 const TEMPOS = ['Ruhig', 'Mittel', 'Uptempo'];
@@ -70,6 +71,47 @@ function activeFilterCount() {
   return Object.values(state.filters).reduce((n, list) => n + list.length, 0);
 }
 
+// ---------- new song ----------
+
+/** Small form for title and artist; everything else is set on the song page. */
+function newSong() {
+  const box = document.createElement('div');
+  box.className = 'sheet-overlay center';
+  box.innerHTML = `<form class="add-box dialog" id="new-song-form">
+      <h2>Neuer Song</h2>
+      <input class="info-input" id="ns-title" placeholder="Titel" required autocomplete="off">
+      <input class="info-input" id="ns-artist" placeholder="Interpret" required autocomplete="off">
+      <p class="muted small">Capo, Tempo, Labels und das Sheet trägst du danach auf der Songseite ein.</p>
+      <div class="btn-row tight"><button class="btn primary">Anlegen</button>
+        <button type="button" class="btn" id="ns-cancel">Abbrechen</button></div>
+    </form>`;
+  document.body.append(box);
+  const close = () => box.remove();
+  box.addEventListener('click', (e) => { if (e.target === box) close(); });
+  box.querySelector('#ns-cancel').addEventListener('click', close);
+  box.querySelector('#ns-title').focus();
+  box.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = box.querySelector('#ns-title').value.trim();
+    const artist = box.querySelector('#ns-artist').value.trim();
+    if (!title || !artist) return;
+    const all = await db.getAll('songs');
+    const dupe = all.find((x) => normalize(x.title) === normalize(title) && normalize(x.artist) === normalize(artist));
+    if (dupe && !confirm(`„${dupe.title}“ von ${dupe.artist} gibt es schon. Trotzdem neu anlegen?`)) return;
+    // Own id scheme for songs made in the app, so two iPads never create the same id.
+    const song = {
+      id: 'N' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+      title, artist, status: 'A', capo: null, transpose: 0, tags: [], features: [],
+      sheet: null, createdAt: new Date().toISOString(),
+    };
+    await db.put('songs', song);
+    close();
+    toast(`„${title}“ angelegt.`);
+    sessionStorage.setItem('qna.newSong', song.id);   // song page opens the paste dialog
+    location.hash = `#/song/${encodeURIComponent(song.id)}`;
+  });
+}
+
 // ---------- list view ----------
 
 export async function libraryView(view) {
@@ -81,12 +123,15 @@ export async function libraryView(view) {
       <div class="empty card">
         <p>Noch keine Songs auf diesem Gerät.</p>
         <a class="btn primary" href="#/einstellungen">Bibliothek importieren</a>
+        <button class="btn" id="new-song">+ Song anlegen</button>
       </div>`;
+    view.querySelector('#new-song').addEventListener('click', newSong);
     return;
   }
 
   view.innerHTML = `<div id="lib">
     <div class="lib-head">
+      <button class="btn primary" id="new-song" title="Neuen Song anlegen">+ Song</button>
       <input type="search" id="lib-search" class="search" placeholder="Titel oder Interpret suchen …"
              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
              value="${esc(state.query)}">
@@ -105,6 +150,7 @@ export async function libraryView(view) {
     </div>
     <ul id="song-list" class="song-list"></ul></div>`;
 
+  view.querySelector('#new-song').addEventListener('click', newSong);
   const search = view.querySelector('#lib-search');
   const update = () => renderResults(view, songs);
 
@@ -243,6 +289,9 @@ export async function songView(view, id) {
   let editOpen = false;
   let quickOpen = false;
   let noteEditing = false;
+  let pasteOpen = sessionStorage.getItem('qna.newSong') === song.id;
+  sessionStorage.removeItem('qna.newSong');
+  let pasteText = song.sheet?.source === 'paste' ? plainText(song.sheet.content) : '';
 
   function noteBlock() {
     const person = getRole() || 'sebastian';
@@ -303,6 +352,54 @@ export async function songView(view, id) {
     </div>`;
   }
 
+  function pasteDialog() {
+    return `<div class="sheet-overlay" id="paste-overlay"><div class="add-box paste-box">
+      <div class="add-head"><b class="paste-title">Sheet einfügen · ${esc(song.title)}</b>
+        <button class="btn" id="paste-cancel">Abbrechen</button>
+        <button class="btn primary" id="paste-save">Speichern</button></div>
+      <p class="muted small">Text mit Akkorden einfügen, z. B. von Ultimate Guitar (alles markieren, kopieren, hier einfügen).
+        Akkorde über dem Text werden erkannt und lassen sich danach transponieren.
+        Schreibe die Akkorde so, wie ihr sie ohne Capo und Transpose greift.</p>
+      <textarea id="paste-text" spellcheck="false" autocapitalize="off" autocorrect="off"
+        placeholder="[Verse 1]&#10;C        G&#10;Text der ersten Zeile …">${esc(pasteText)}</textarea>
+      <div class="muted small" id="paste-info"></div>
+      <pre class="sheet paste-preview" id="paste-preview"></pre>
+    </div></div>`;
+  }
+
+  function updatePastePreview() {
+    const content = convertPaste(pasteText);
+    const n = countChords(content);
+    const r = content ? renderSheet({ content }, 0) : { html: '', key: null };
+    view.querySelector('#paste-preview').innerHTML = r.html || '<span class="muted">Vorschau</span>';
+    view.querySelector('#paste-info').textContent = content
+      ? `${n} Akkorde erkannt${r.key ? ` · Tonart vermutlich ${r.key}` : ''}${n ? '' : ' – Akkorde bitte über die Textzeilen schreiben.'}`
+      : '';
+  }
+
+  function bindPaste() {
+    const open = () => { pasteOpen = true; render(); };
+    view.querySelector('#paste-open')?.addEventListener('click', open);
+    view.querySelector('#paste-open-2')?.addEventListener('click', () => {
+      if (song.sheet && song.sheet.source !== 'paste'
+          && !confirm('Das Sheet von Ultimate Guitar durch ein eingefügtes ersetzen?')) return;
+      open();
+    });
+    if (!pasteOpen) return;
+    const area = view.querySelector('#paste-text');
+    area.addEventListener('input', () => { pasteText = area.value; updatePastePreview(); });
+    updatePastePreview();
+    if (!pasteText) area.focus();
+    view.querySelector('#paste-cancel').addEventListener('click', () => { pasteOpen = false; render(); });
+    view.querySelector('#paste-save').addEventListener('click', () => {
+      const content = convertPaste(pasteText);
+      if (!content) { toast('Bitte zuerst Text einfügen.', { error: true }); return; }
+      song.sheet = { source: 'paste', format: 'ug', content, pasted: new Date().toISOString() };
+      pasteOpen = false;
+      save(`Sheet gespeichert (${countChords(content)} Akkorde).`);
+    });
+  }
+
   function bpmSourceText(s) {
     return { manuell: 'selbst eingetragen', acousticbrainz: 'gemessen (AcousticBrainz)' }[s.bpmSource] || 'Vorschlag von Deezer';
   }
@@ -341,6 +438,7 @@ export async function songView(view, id) {
   }
 
   function bindNotesAndInfo() {
+    bindPaste();
     view.querySelector('#tap')?.addEventListener('click', onTap);
     const person = getRole() || 'sebastian';
     view.querySelector('#note-open')?.addEventListener('click', () => { noteEditing = true; render(); view.querySelector('#note-text')?.focus(); });
@@ -451,10 +549,20 @@ export async function songView(view, id) {
       ${song.capoCheck ? `<div class="notice">⚠︎ Capo unsicher: ${esc(song.capoCheck)}</div>` : ''}
       ${sheet
         ? `<pre class="sheet" style="font-size:${size}px">${sheet.html}</pre>`
-        : '<div class="card muted">Noch kein Sheet. Einfügen per Copy &amp; Paste kommt nach dem MVP.</div>'}
+        : `<div class="card no-sheet"><span class="muted">Noch kein Sheet.</span>
+            <button class="btn primary" id="paste-open">Sheet einfügen</button></div>`}
+      ${pasteOpen ? pasteDialog() : ''}
 
       <details class="edit" id="edit" ${editOpen ? 'open' : ''}>
       <summary>Song bearbeiten: Capo, Labels, Infos</summary>
+
+      <h2>Sheet</h2>
+      <div class="card">
+        <p class="muted small">${song.sheet ? (song.sheet.source === 'paste'
+          ? `Eingefügt am ${esc(new Date(song.sheet.pasted).toLocaleDateString('de-DE'))}.`
+          : 'Von Ultimate Guitar.') : 'Noch kein Sheet.'}</p>
+        <button class="btn" id="paste-open-2">${song.sheet ? (song.sheet.source === 'paste' ? 'Sheet bearbeiten' : 'Sheet ersetzen …') : 'Sheet einfügen'}</button>
+      </div>
 
       <h2>Capo und Transpose</h2>
       <div class="card">
