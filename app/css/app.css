@@ -566,3 +566,24 @@ ul.plain { list-style: none; padding: 0; margin: 8px 0; }
   .live-nav .lbl { display: none; }
   .live-nav { padding: 0 16px; }
 }
+
+/* personal notes */
+.small { font-size: 13px; }
+button.card.note { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.note .note-text { display: block; white-space: pre-wrap; margin-top: 2px; }
+.note-add { margin-bottom: 12px; }
+.note-edit textarea { width: 100%; margin: 8px 0; font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.remark.shared { border-left-color: var(--muted); }
+.remark.shared .btn-row { margin-top: 8px; }
+.live-remark.shared { background: transparent; color: var(--text); border-bottom: 1px solid var(--line); }
+.remark-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 4px;
+  border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.remark-text { display: block; color: var(--accent); }
+
+/* info form */
+.info-form .field { margin-bottom: 12px; }
+.info-form .segmented { flex-wrap: wrap; }
+.info-input { width: 100%; max-width: 420px; font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.info-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

@@ -129,13 +129,13 @@ def main():
             'moritzGuitarCapo': mo_capo,       # only when Moritz plays guitar with own capo
             # Moritz plays guitar when the Excel says so in "Gitarre(n)"
             'moritzInstrument': 'gitarre' if re.search(r'\bMo\b|2 Gitarren', r.get('Gitarre(n)') or '') else 'bass',
-            'vocals': real_names(r.get('Gesang')),
+            'vocals': {'Sebastian (solo)': 'Sebastian', 'Moritz ?': 'Moritz'}.get(real_names(r.get('Gesang')), real_names(r.get('Gesang'))),
             'guitars': real_names(r.get('Gitarre(n)')),
             'features': split_list(r.get('Features')),
             'tempo': r.get('Tempo (Vorschlag)'),
             'language': r.get('Sprache (Vorschlag)'),
             'decade': r.get('Jahrzehnt (Vorschlag)'),
-            'rehearsal': r.get('Probebedarf (Stand Hochzeit Hagens)'),
+            'rehearsal': {'Bei gelegenheit': 'Mittel', 'Bei Gelegenheit': 'Mittel'}.get(r.get('Probebedarf (Stand Hochzeit Hagens)'), r.get('Probebedarf (Stand Hochzeit Hagens)')),
             'remark': real_names(remark),
             'tabUrl': r.get('Tab-Link'),
             'extraLinks': [w for w in (r.get('Weitere Links') or '').split() if w.startswith('http')],

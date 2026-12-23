@@ -3,6 +3,7 @@ import * as db from './db.js';
 import { esc, toast, normalize, formatDuration, STATUS, capoText } from './util.js';
 import { ROLES, getRole, setRole, getSheetSize, setSheetSize } from './settings.js';
 import { viewFor, transposeKey, instrumentRole, moritzInstrument } from './chords.js';
+import { PERSONS, getNote, setNote, splitRemark } from './notes.js';
 import { renderSheet, originalKey } from './sheet.js';
 
 const DECADES = ['50er', '60er', '70er', '80er', '90er', '00er', '10er', '20er'];
@@ -237,23 +238,117 @@ export async function songView(view, id) {
     render();
   };
 
-  const info = [
-    ['Status', song.status ? `${STATUS[song.status]?.label ?? song.status} (${STATUS[song.status]?.long ?? ''})` : null],
-    ['Gesang', song.vocals],
-    ['Gitarre(n)', song.guitars],
-    ['Features', (song.features || []).join(', ')],
-    ['Tempo', song.tempo],
-    ['BPM', song.bpm ? `${song.bpm}${song.bpmCheck ? ` (${song.bpmCheck})` : ''} · Quelle: Deezer` : null],
-    ['Moritz spielt', moritzInstrument(song) === 'gitarre' ? 'Gitarre' : 'Bass'],
-    ['Sprache', song.language],
-    ['Jahrzehnt', song.decade],
-    ['Länge', formatDuration(song.durationSec)],
-    ['Probebedarf', song.rehearsal],
-  ].filter(([, v]) => v);
-
   const backTo = sessionStorage.getItem('qna.backTo') || '#/bibliothek';
   let editOpen = false;
   let quickOpen = false;
+  let noteEditing = false;
+
+  function noteBlock() {
+    const person = getRole() || 'sebastian';
+    const name = PERSONS[person];
+    const note = getNote(song, person);
+    const remark = song.remark ? `<div class="card remark shared">
+        <div class="muted small">Gemeinsame Bemerkung aus der Excel – wem gehört sie?</div>
+        <div>${esc(song.remark)}</div>
+        <div class="btn-row tight">${[['sebastian', 'Sebastian'], ['moritz', 'Moritz'], ['beide', 'Beide'], ['weg', 'Löschen']]
+          .map(([k, l]) => `<button class="btn small" data-split="${k}">${l}</button>`).join('')}</div>
+      </div>` : '';
+    if (noteEditing) {
+      return `${remark}<div class="card remark note-edit">
+        <div class="muted small">Notiz von ${esc(name)} – sieht nur ${esc(name)}</div>
+        <textarea id="note-text" rows="3" placeholder="z. B. Akkordeon, Einsatz nach 2 Takten …">${esc(note)}</textarea>
+        <div class="btn-row tight"><button class="btn primary small" id="note-save">Speichern</button>
+          <button class="btn small" id="note-cancel">Abbrechen</button></div></div>`;
+    }
+    return `${remark}${note
+      ? `<button class="card remark note" id="note-open" title="Notiz bearbeiten"><span class="muted small">Notiz ${esc(name)} ✎</span>
+          <span class="note-text">${esc(note)}</span></button>`
+      : `<button class="btn small note-add" id="note-open">+ Notiz für ${esc(name)}</button>`}`;
+  }
+
+  function choice(field, options, current) {
+    const list = [['', '–'], ...options.map((o) => (Array.isArray(o) ? o : [o, o]))];
+    return `<div class="segmented info-choice" data-info="${field}">${list.map(([v, l]) =>
+      `<button class="${(current ?? '') === v ? 'on' : ''}" data-value="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
+  }
+
+  function infoForm() {
+    const allFeatures = [...new Set(['Sax', 'Kick', 'Akkordeon', 'Melodica', ...allSongs.flatMap((s) => s.features || [])])];
+    const row = (label, html) => `<div class="field"><div class="field-label">${label}</div>${html}</div>`;
+    const text = (field, value, attrs = '') =>
+      `<input type="text" class="info-input" data-text="${field}" value="${esc(value ?? '')}" ${attrs}>`;
+    return `<div class="card info-form">
+      ${row('Titel', text('title', song.title))}
+      ${row('Interpret', text('artist', song.artist))}
+      ${row('Status', choice('status', Object.entries(STATUS).map(([k, st]) => [k, st.label]), song.status))}
+      ${row('Gesang', choice('vocals', ['Sebastian', 'Moritz', ['Sebastian + Moritz', 'Beide']], song.vocals))}
+      ${row('Tempo', choice('tempo', ['Ruhig', 'Mittel', 'Uptempo'], song.tempo))}
+      ${row('Sprache', choice('language', ['Englisch', 'Deutsch', ...(['Englisch', 'Deutsch'].includes(song.language) || !song.language ? [] : [song.language])], song.language))}
+      ${row('Jahrzehnt', choice('decade', ['60er', '70er', '80er', '90er', '00er', '10er', '20er'], song.decade))}
+      ${row('Probebedarf', choice('rehearsal', ['Neu', 'Hoch', 'Mittel', 'Läuft fast', 'Läuft', 'Selbstläufer'], song.rehearsal))}
+      ${row('Features', `<div class="chips" id="feature-chips">${allFeatures.map((f) =>
+        `<button class="chip ${(song.features || []).includes(f) ? 'on' : ''}" data-feature="${esc(f)}">${esc(f)}</button>`).join('')}</div>`)}
+      <div class="info-pair">
+        ${row('Länge (m:ss)', text('duration', song.durationSec ? formatDuration(song.durationSec) : '', 'inputmode="numeric" placeholder="3:40"'))}
+        ${row('BPM', `${text('bpm', song.bpm ?? '', 'inputmode="numeric"')}
+          <div class="muted small">${song.bpm ? (song.bpmCheck ? `Deezer · ${esc(song.bpmCheck)}` : song.bpmSource === 'manuell' ? 'selbst eingetragen' : 'Vorschlag von Deezer') : ''}</div>`)}
+      </div>
+      ${row('Gitarre(n) laut Excel', text('guitars', song.guitars))}
+      ${song.tabUrl ? row('Sheet-Quelle', `<a href="${esc(song.tabUrl)}" target="_blank" rel="noopener">Ultimate Guitar öffnen</a>`) : ''}
+      ${(song.extraLinks || []).length ? row('Weitere Links', song.extraLinks.map((l) =>
+        `<div><a href="${esc(l)}" target="_blank" rel="noopener">${esc(l.replace(/^https?:\/\/(www\.)?/, '').slice(0, 50))}</a></div>`).join('')) : ''}
+    </div>`;
+  }
+
+  function bindNotesAndInfo() {
+    const person = getRole() || 'sebastian';
+    view.querySelector('#note-open')?.addEventListener('click', () => { noteEditing = true; render(); view.querySelector('#note-text')?.focus(); });
+    view.querySelector('#note-cancel')?.addEventListener('click', () => { noteEditing = false; render(); });
+    view.querySelector('#note-save')?.addEventListener('click', () => {
+      setNote(song, person, view.querySelector('#note-text').value);
+      noteEditing = false;
+      save('Notiz gespeichert.');
+    });
+    view.querySelectorAll('[data-split]').forEach((b) => b.addEventListener('click', () => {
+      splitRemark(song, b.dataset.split);
+      save(b.dataset.split === 'weg' ? 'Bemerkung gelöscht.' : 'Bemerkung übernommen.');
+    }));
+    view.querySelectorAll('[data-info]').forEach((seg) => seg.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      song[seg.dataset.info] = b.dataset.value || null;
+      save();
+    }));
+    view.querySelector('#feature-chips').addEventListener('click', (e) => {
+      const f = e.target.closest('[data-feature]')?.dataset.feature;
+      if (!f) return;
+      const list = song.features || [];
+      song.features = list.includes(f) ? list.filter((x) => x !== f) : [...list, f];
+      save();
+    });
+    view.querySelectorAll('[data-text]').forEach((input) => input.addEventListener('change', () => {
+      const field = input.dataset.text;
+      const value = input.value.trim();
+      if (field === 'duration') {
+        const m = value.match(/^(\d+):(\d{1,2})$/);
+        if (value && !m) { toast('Länge bitte als Minuten:Sekunden, z. B. 3:40', { error: true }); return; }
+        song.durationSec = m ? Number(m[1]) * 60 + Number(m[2]) : null;
+      } else if (field === 'bpm') {
+        const n = Math.round(Number(value.replace(',', '.')));
+        if (value && !(n > 20 && n < 300)) { toast('BPM bitte als Zahl, z. B. 96', { error: true }); return; }
+        song.bpm = value ? n : null;
+        song.bpmCheck = null;
+        song.bpmSource = value ? 'manuell' : null;
+      } else if ((field === 'title' || field === 'artist') && !value) {
+        toast('Titel und Interpret dürfen nicht leer sein.', { error: true });
+        input.value = song[field];
+        return;
+      } else {
+        song[field] = value || null;
+      }
+      save('Gespeichert.');
+    }));
+  }
 
   function render() {
     const person = getRole() || 'sebastian';
@@ -291,7 +386,7 @@ export async function songView(view, id) {
       <a href="${esc(backTo)}" class="back">‹ ${backTo.startsWith('#/setlist') ? 'Setlist' : 'Bibliothek'}</a>
       <h1>${esc(song.title)} <span class="muted">· ${esc(song.artist)}</span></h1>
 
-      ${song.remark ? `<div class="card remark">${esc(song.remark)}</div>` : ''}
+      ${noteBlock()}
 
       <div class="sheet-bar">
         <div class="role-group">
@@ -349,12 +444,7 @@ export async function songView(view, id) {
       </div>
 
       <h2>Infos</h2>
-      <div class="card info-grid">
-        ${info.map(([k, val]) => `<div class="muted">${esc(k)}</div><div>${esc(val)}</div>`).join('')}
-        ${song.tabUrl ? `<div class="muted">Sheet-Quelle</div><div><a href="${esc(song.tabUrl)}" target="_blank" rel="noopener">Ultimate Guitar öffnen</a></div>` : ''}
-        ${(song.extraLinks || []).map((l, i) => `<div class="muted">${i ? '' : 'Weitere Links'}</div>
-          <div><a href="${esc(l)}" target="_blank" rel="noopener">${esc(l.replace(/^https?:\/\/(www\.)?/, '').slice(0, 50))}</a></div>`).join('')}
-      </div>
+      ${infoForm()}
       </details>`;
 
     view.querySelectorAll('[data-instr]').forEach((b) => b.addEventListener('click', () => {
@@ -390,7 +480,8 @@ export async function songView(view, id) {
       setSheetSize(getSheetSize() + Number(b.dataset.size) * 2);
       view.querySelector('.sheet')?.style.setProperty('font-size', `${getSheetSize()}px`);
     }));
-    view.querySelectorAll('.segmented:not(.role-switch):not(.instr-switch)').forEach((seg) => {
+    bindNotesAndInfo();
+    view.querySelectorAll('.segmented[data-field]').forEach((seg) => {
       seg.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         if (!b) return;

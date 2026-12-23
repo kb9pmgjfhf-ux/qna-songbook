@@ -5,6 +5,7 @@ import { esc, toast, shareJson } from './util.js';
 import { libraryView, songView } from './library.js';
 import { setlistsView, setlistView, importSetlist } from './setlists.js';
 import { liveView, stopLive } from './live.js';
+import { splitRemark, mergeIncoming } from './notes.js';
 
 const view = document.getElementById('view');
 
@@ -40,6 +41,8 @@ async function settingsView() {
           <span><b>${esc(r.label)}</b><small>${esc(r.detail)}</small></span>
         </label>`).join('')}
     </div>
+
+    <div id="remarks"></div>
 
     <h2>Daten</h2>
     <div class="card">
@@ -79,6 +82,7 @@ async function settingsView() {
     toast(`Dieses Gerät gehört jetzt: ${ROLES[e.target.value].label}`);
   });
   document.getElementById('import-file').addEventListener('change', onImport);
+  renderRemarks();
   document.getElementById('export-btn').addEventListener('click', onExport);
 }
 
@@ -94,6 +98,39 @@ document.addEventListener('keydown', (e) => {
     forward ? '<span class="ok">blättert vor</span>' : back ? '<span class="ok">blättert zurück</span>'
       : '<span class="warn">wird im Live-Modus noch nicht erkannt</span>'}`;
 });
+
+// The shared remarks from the Excel are split once onto Sebastian and Moritz.
+async function renderRemarks() {
+  const box = document.getElementById('remarks');
+  if (!box) return;
+  const songs = (await db.getAll('songs')).filter((s) => s.remark)
+    .sort((a, b) => a.artist.localeCompare(b.artist, 'de') || a.title.localeCompare(b.title, 'de'));
+  if (!songs.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `
+    <h2>Bemerkungen aufteilen <span class="muted">(${songs.length} offen)</span></h2>
+    <p class="muted">Die gemeinsamen Bemerkungen aus der Excel werden zu persönlichen Notizen.
+      Pro Bemerkung wählen, wem sie gehört. Am besten auf einem iPad erledigen und danach die Bibliothek teilen.</p>
+    <ul class="song-list remark-list">${songs.map((s) => `
+      <li class="remark-row" data-id="${esc(s.id)}">
+        <span class="song-main"><b>${esc(s.title)}</b> <span class="muted">${esc(s.artist)}</span>
+          <span class="remark-text">${esc(s.remark)}</span></span>
+        <span class="btn-row tight">${[['sebastian', 'Sebastian'], ['moritz', 'Moritz'], ['beide', 'Beide'], ['weg', 'Löschen']]
+          .map(([k, l]) => `<button class="btn small ${k === 'weg' ? 'danger' : ''}" data-split="${k}">${l}</button>`).join('')}</span>
+      </li>`).join('')}</ul>`;
+  box.querySelector('.remark-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-split]');
+    if (!b) return;
+    const row = b.closest('[data-id]');
+    const song = await db.get('songs', row.dataset.id);
+    splitRemark(song, b.dataset.split);
+    song.editedAt = new Date().toISOString();
+    await db.put('songs', song);
+    row.remove();
+    const left = box.querySelectorAll('.remark-row').length;
+    if (!left) { box.innerHTML = ''; toast('Alle Bemerkungen aufgeteilt.'); return; }
+    box.querySelector('h2 .muted').textContent = `(${left} offen)`;
+  });
+}
 
 async function onImport(e) {
   const file = e.target.files[0];
@@ -130,9 +167,12 @@ async function onImport(e) {
   }
   const current = await db.count('songs');
   const question = `${data.songs.length} Songs und ${(data.setlists || []).length} Setlists importieren?`
-    + (current ? `\n\nDie ${current} Songs auf diesem Gerät werden dabei ersetzt.` : '');
+    + (current ? `\n\nDie ${current} Songs auf diesem Gerät werden dabei ersetzt. Persönliche Notizen bleiben erhalten, jeweils die neuere.` : '');
   if (!confirm(question)) return;
   try {
+    // Personal notes: keep the newer one per person, so nobody loses notes through an import.
+    const local = new Map((await db.getAll('songs')).map((x) => [x.id, x]));
+    data.songs = data.songs.map((x) => mergeIncoming(x, local.get(x.id)));
     await db.replaceLibrary(data);
     // Ask the browser to keep our data (protects against automatic cleanup).
     if (navigator.storage?.persist) await navigator.storage.persist();
@@ -193,7 +233,25 @@ if ('serviceWorker' in navigator
   }).catch((err) => console.warn('Offline-Modus nicht verfügbar:', err));
 }
 
+// One-time cleanup of a few uneven values that came from the Excel.
+async function tidyValues() {
+  if (await db.get('meta', 'tidy-1')) return;
+  const map = {
+    vocals: { 'Sebastian (solo)': 'Sebastian', 'Moritz ?': 'Moritz' },
+    rehearsal: { 'Bei gelegenheit': 'Mittel', 'Bei Gelegenheit': 'Mittel' },
+  };
+  for (const song of await db.getAll('songs')) {
+    let changed = false;
+    for (const [field, m] of Object.entries(map)) {
+      if (m[song[field]]) { song[field] = m[song[field]]; changed = true; }
+    }
+    if (changed) await db.put('songs', song);
+  }
+  if (await db.count('songs')) await db.put('meta', { key: 'tidy-1', at: new Date().toISOString() });
+}
+
 window.addEventListener('hashchange', render);
+tidyValues().catch((err) => console.warn(err));
 window.addEventListener('rolechange', updateRoleBadge);
 updateRoleBadge();
 render();

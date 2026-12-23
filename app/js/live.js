@@ -4,6 +4,7 @@ import * as db from './db.js';
 import { esc, toast, normalize, formatDuration, capoText } from './util.js';
 import { getRole } from './settings.js';
 import { viewFor, transposeKey, instrumentRole } from './chords.js';
+import { getNote } from './notes.js';
 import { renderSheet, originalKey } from './sheet.js';
 
 const PLAYED_AFTER_MS = 45 * 1000;   // a song counts as played after 45 s on screen
@@ -290,7 +291,8 @@ function renderLive() {
         <button class="live-btn" id="live-exit" aria-label="Live verlassen">✕</button>
       </header>
       ${ctx.quickOpen && song ? quickRow(base, role) : ''}
-      ${song?.remark ? `<div class="live-remark">${esc(song.remark)}</div>` : ''}
+      ${song && getNote(song, person) ? `<div class="live-remark">${esc(getNote(song, person))}</div>` : ''}
+      ${song?.remark ? `<div class="live-remark shared">${esc(song.remark)} <span class="muted">· gemeinsame Bemerkung</span></div>` : ''}
       ${v?.capoUnknown && role !== 'sebastian' ? '<div class="live-remark warn">Capo von Sebastian nicht hinterlegt – gerechnet wie ohne Capo.</div>' : ''}
       <div class="live-sheet" style="font-size:${getLiveSize()}px">${sheet
         ? `<pre class="sheet live-pre">${sheet.html}</pre>`
@@ -306,7 +308,7 @@ function renderLive() {
             <span class="scroll-pct" id="scroll-pct">${Math.round((base.scrollFactor || 1) * 100)} %</span>
             <button class="live-btn" data-speed="1" aria-label="Schneller">+</button>
           </div>` : ''}
-          <span class="muted">${esc(posInfo)}${session.queue.length ? ` · ${session.queue.length} in Warteschlange` : ''}${song?.bpm ? ` · ♩ ${Math.round(song.bpm)}` : ''}</span>
+          <span class="muted">${esc([posInfo, session.queue.length ? `${session.queue.length} in Warteschlange` : '', song?.bpm ? `♩ ${Math.round(song.bpm)}` : ''].filter(Boolean).join(' · '))}</span>
         </div>
         <button class="live-nav next" id="live-next">${upcoming ? `Nächster: <b>${esc(upcoming)}</b> ›` : 'Weiter ›'}</button>
       </footer>
