@@ -3,7 +3,7 @@
 // ("stale while revalidate"). New versions arrive with the next start of the app.
 // Songs and setlists are not here – they live in the browser database (IndexedDB).
 
-const CACHE = 'qna-app-v5';
+const CACHE = 'qna-app-v6';
 const FILES = [
   './',
   'index.html',
@@ -21,6 +21,9 @@ const FILES = [
   'js/notes.js',
   'js/gigs.js',
   'js/paste.js',
+  'js/repertoire.js',
+  'js/suggest.js',
+  'js/stats.js',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/apple-touch-icon.png',

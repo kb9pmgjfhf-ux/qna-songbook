@@ -690,3 +690,40 @@ nav a.needs-backup::after { content: ''; position: absolute; top: 4px; right: 2p
 :root.light .scroll-toggle.on { color: #fff; }
 :root.light .sheet .ch { font-weight: 800; }
 .live-clock { font-size: .8rem; } .live-clock:empty { display: none; }
+
+/* repertoire list for customers */
+.rep-form { display: grid; gap: 12px; }
+.rep-form label { display: grid; gap: 4px; color: var(--muted); font-size: .9rem; }
+.rep-form .info-input { max-width: none; color: var(--text); }
+.rep-paper { background: #fff; color: #111; border-radius: var(--radius); padding: 28px 32px; margin-bottom: 40px; }
+.rep-doc { font-family: Georgia, "Times New Roman", serif; }
+.rep-doc h1 { font-size: 2rem; margin: 0; letter-spacing: .02em; }
+.rep-sub { font-size: 1.05rem; color: #666; margin-top: 2px; }
+.rep-note { margin: 14px 0 6px; line-height: 1.45; color: #333; }
+.rep-group h2 { font-size: 1.15rem; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #ccc; color: #8a5200; }
+.rep-group ul { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 32px; }
+.rep-group li { padding: 3px 0; break-inside: avoid; font-size: .95rem; }
+.rep-group li b { font-weight: 600; }
+@media (max-width: 600px) { .rep-group ul { columns: 1; } }
+@media print {
+  .rep-paper { padding: 0; border-radius: 0; margin: 0; }
+  .rep-doc { font-size: 10.5pt; }
+  .rep-doc h1 { font-size: 22pt; }
+  .rep-group ul { columns: 2; }
+  .rep-group h2 { break-after: avoid; }
+}
+.sug-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.sug-row label { flex: 1; min-width: 140px; }
+.sug-list { margin: 8px 0 0; padding-left: 1.6em; line-height: 1.6; }
+
+/* gig infos: wishes / no-gos */
+.gig-info summary { cursor: pointer; padding: 2px 0; }
+.gig-info[open] summary { margin-bottom: 12px; }
+.gig-pick { display: grid; gap: 6px; }
+.gig-pick .chip { display: inline-flex; align-items: center; gap: 4px; }
+.chip-x { background: none; border: 0; color: inherit; font-size: .85rem; padding: 0 0 0 4px; cursor: pointer; }
+.pick-results:empty { display: none; }
+.gig-mark.wish { color: var(--accent); }
+.set-row.nogo { background: rgba(229, 103, 92, .14); }
+.pre-line { white-space: pre-line; } .live-gig-info { display: grid; gap: 6px; } .live-gig-info summary { cursor: pointer; }
+.stat-row { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--line); } .stat-row .song-main a { color: var(--text); text-decoration: none; } .stat-list { margin-bottom: 8px; }

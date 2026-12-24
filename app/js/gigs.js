@@ -166,7 +166,8 @@ export function gigListHtml(sessions) {
   const done = sessions.filter((s) => s.endedAt)
     .sort((a, b) => gigDate(b).localeCompare(gigDate(a)) || b.startedAt.localeCompare(a.startedAt));
   if (!done.length) return '';
-  return `<h2>Gespielte Gigs <span class="muted">(Protokolle für die GEMA)</span></h2>
+  return `<div class="title-row"><h2>Gespielte Gigs <span class="muted">(Protokolle für die GEMA)</span></h2>
+      <a class="btn small" href="#/statistik">Statistik</a></div>
     <ul class="song-list">${done.map((s) => `
       <li><a class="song-row" href="#/gig/${encodeURIComponent(s.id)}">
         <span class="song-main"><b>${esc(s.name)}</b>

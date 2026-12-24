@@ -65,6 +65,9 @@ export async function liveView(view, action, param) {
       played: [],
       overrides: {},
     };
+    // date and place for the GEMA log, taken from the setlist if set
+    if (setlist?.gig?.place) session.place = setlist.gig.place;
+    if (setlist?.date) session.date = setlist.date;
     await db.put('sessions', session);
     location.replace('#/live');
     return;
@@ -107,6 +110,7 @@ async function runLive(view, session) {
     byId: new Map(songs.map((s) => [s.id, s])),
     flat: flatten(setlist),
     setlistName: setlist?.name || null,
+    gig: setlist?.gig || null,     // place, schedule, wishes, no-gos from the setlist
     overlay: null,           // 'search' | 'list' | null
     quickOpen: false,
     query: '',
@@ -363,7 +367,7 @@ function renderLive() {
       <header class="live-top">
         <button class="live-btn" id="live-list" aria-label="Setlist">☰</button>
         <div class="live-title">
-          ${song ? `<b>${esc(song.title)}</b> <span class="muted">${esc(song.artist)}</span>
+          ${song ? `<b>${mark(song.id)}${esc(song.title)}</b> <span class="muted">${esc(song.artist)}</span>
             ${offList ? '<span class="badge warn">spontan</span>' : ''}` : '<span class="muted">Kein Song gewählt</span>'}
         </div>
         ${song ? `
@@ -655,7 +659,7 @@ function fillResults(box) {
   list.innerHTML = hits.map((s) => `
     <li class="live-hit">
       <button class="add-row" data-now="${esc(s.id)}">
-        <span class="song-main"><b>${esc(s.title)}</b><span class="muted">${esc(s.artist)}
+        <span class="song-main"><b>${mark(s.id)}${esc(s.title)}</b><span class="muted">${esc(s.artist)}
           · ${esc(capoText(s.capo))}${s.durationSec ? ' · ' + formatDuration(s.durationSec) : ''}</span></span>
         ${isPlayed(s.id) ? '<span class="played">✓ gespielt</span>' : ''}
       </button>
@@ -664,6 +668,9 @@ function fillResults(box) {
   list.onclick = (e) => {
     const now = e.target.closest('[data-now]')?.dataset.now;
     const queued = e.target.closest('[data-queue]')?.dataset.queue;
+    const picked = now || queued;
+    if (picked && ctx.gig?.nogos?.includes(picked)
+        && !confirm(`„${ctx.byId.get(picked)?.title}“ steht für diesen Gig auf der No-Go-Liste. Trotzdem spielen?`)) return;
     if (now) {
       ctx.overlay = null;
       setCurrent(now);
@@ -677,6 +684,25 @@ function fillResults(box) {
   };
 }
 
+function mark(songId) {
+  if (ctx.gig?.nogos?.includes(songId)) return '<span class="gig-mark nogo" title="No-Go">⛔</span> ';
+  if (ctx.gig?.wishes?.includes(songId)) return '<span class="gig-mark wish" title="Wunsch">★</span> ';
+  return '';
+}
+
+function gigInfoCard() {
+  const g = ctx.gig;
+  if (!g) return '';
+  const names = (ids) => (ids || []).map((id) => ctx.byId.get(id)?.title || id).join(', ');
+  const parts = [
+    g.place ? `<div><b>Ort:</b> ${esc(g.place)}</div>` : '',
+    g.ablauf ? `<div class="pre-line"><b>Ablauf:</b> ${esc(g.ablauf)}</div>` : '',
+    g.wishes?.length || g.wishText ? `<div><b>★ Wünsche:</b> ${esc([names(g.wishes), g.wishText].filter(Boolean).join(' · '))}</div>` : '',
+    g.nogos?.length || g.nogoText ? `<div><b>⛔ No-Gos:</b> ${esc([names(g.nogos), g.nogoText].filter(Boolean).join(' · '))}</div>` : '',
+  ].filter(Boolean);
+  return parts.length ? `<details class="card live-gig-info"><summary><b>Gig-Infos</b></summary>${parts.join('')}</details>` : '';
+}
+
 function listHtml() {
   const s = ctx.session;
   let lastSet = -1;
@@ -686,7 +712,7 @@ function listHtml() {
     lastSet = item.setIdx;
     return `${head}<li><button class="add-row ${i === s.pos ? 'current' : ''}" data-pos="${i}">
       <span class="num">${i + 1}</span>
-      <span class="song-main"><b>${esc(song?.title ?? item.songId)}</b><span class="muted">${esc(song?.artist ?? '')}</span></span>
+      <span class="song-main"><b>${mark(item.songId)}${esc(song?.title ?? item.songId)}</b><span class="muted">${esc(song?.artist ?? '')}</span></span>
       ${isPlayed(item.songId) ? '<span class="played">✓</span>' : ''}</button></li>`;
   }).join('');
   const queue = s.queue.map((id) => `<li class="muted">↳ ${esc(ctx.byId.get(id)?.title ?? id)}</li>`).join('');
@@ -696,6 +722,7 @@ function listHtml() {
         <span class="muted">${s.played.length} gespielt</span></div>
       <button class="btn" id="overlay-close">Schließen</button>
     </div>
+    ${gigInfoCard()}
     ${queue ? `<div class="card"><b>Warteschlange</b><ul class="plain">${queue}</ul>
       <button class="btn small" id="clear-queue">Leeren</button></div>` : ''}
     <ul class="song-list" id="live-setlist">${rows || '<li class="empty">Spontan-Gig ohne Setlist.</li>'}</ul>

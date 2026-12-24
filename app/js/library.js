@@ -5,7 +5,7 @@ import { ROLES, getRole, setRole, getSheetSize, setSheetSize } from './settings.
 import { viewFor, transposeKey, instrumentRole, moritzInstrument } from './chords.js';
 import { PERSONS, getNote, setNote, splitRemark } from './notes.js';
 import { renderSheet, originalKey } from './sheet.js';
-import { convertPaste, plainText, countChords } from './paste.js';
+import { convertPaste, convertEdited, plainText, countChords } from './paste.js';
 
 const DECADES = ['50er', '60er', '70er', '80er', '90er', '00er', '10er', '20er'];
 const TEMPOS = ['Ruhig', 'Mittel', 'Uptempo'];
@@ -291,7 +291,7 @@ export async function songView(view, id) {
   let noteEditing = false;
   let pasteOpen = sessionStorage.getItem('qna.newSong') === song.id;
   sessionStorage.removeItem('qna.newSong');
-  let pasteText = song.sheet?.source === 'paste' ? plainText(song.sheet.content) : '';
+  let pasteText = song.sheet ? plainText(song.sheet.content) : '';
 
   function noteBlock() {
     const person = getRole() || 'sebastian';
@@ -354,12 +354,15 @@ export async function songView(view, id) {
 
   function pasteDialog() {
     return `<div class="sheet-overlay" id="paste-overlay"><div class="add-box paste-box">
-      <div class="add-head"><b class="paste-title">Sheet einfügen · ${esc(song.title)}</b>
+      <div class="add-head"><b class="paste-title">Sheet ${song.sheet ? 'bearbeiten' : 'einfügen'} · ${esc(song.title)}</b>
         <button class="btn" id="paste-cancel">Abbrechen</button>
         <button class="btn primary" id="paste-save">Speichern</button></div>
-      <p class="muted small">Text mit Akkorden einfügen, z. B. von Ultimate Guitar (alles markieren, kopieren, hier einfügen).
-        Akkorde über dem Text werden erkannt und lassen sich danach transponieren.
-        Schreibe die Akkorde so, wie ihr sie ohne Capo und Transpose greift.</p>
+      <p class="muted small">${song.sheet
+        ? `Zeilen löschen, Hinweise ergänzen, Akkorde ändern. Unveränderte Zeilen behalten ihre Akkorde.
+           Neue Akkorde über die Textzeile schreiben.${song.sheet.original ? '' : ' Das Original bleibt gespeichert und lässt sich wiederherstellen.'}`
+        : `Text mit Akkorden einfügen, z. B. von Ultimate Guitar (alles markieren, kopieren, hier einfügen).
+           Akkorde über dem Text werden erkannt und lassen sich danach transponieren.
+           Schreibe die Akkorde so, wie sie im Sheet stehen; Capo und Transpose stellt ihr separat ein.`}</p>
       <textarea id="paste-text" spellcheck="false" autocapitalize="off" autocorrect="off"
         placeholder="[Verse 1]&#10;C        G&#10;Text der ersten Zeile …">${esc(pasteText)}</textarea>
       <div class="muted small" id="paste-info"></div>
@@ -367,8 +370,12 @@ export async function songView(view, id) {
     </div></div>`;
   }
 
+  function pastedContent() {
+    return song.sheet ? convertEdited(pasteText, song.sheet.content) : convertPaste(pasteText);
+  }
+
   function updatePastePreview() {
-    const content = convertPaste(pasteText);
+    const content = pastedContent();
     const n = countChords(content);
     const r = content ? renderSheet({ content }, 0) : { html: '', key: null };
     view.querySelector('#paste-preview').innerHTML = r.html || '<span class="muted">Vorschau</span>';
@@ -380,10 +387,14 @@ export async function songView(view, id) {
   function bindPaste() {
     const open = () => { pasteOpen = true; render(); };
     view.querySelector('#paste-open')?.addEventListener('click', open);
-    view.querySelector('#paste-open-2')?.addEventListener('click', () => {
-      if (song.sheet && song.sheet.source !== 'paste'
-          && !confirm('Das Sheet von Ultimate Guitar durch ein eingefügtes ersetzen?')) return;
-      open();
+    view.querySelector('#paste-open-2')?.addEventListener('click', open);
+    view.querySelector('#sheet-restore')?.addEventListener('click', () => {
+      if (!confirm('Alle Änderungen am Sheet verwerfen und das Original wiederherstellen?')) return;
+      song.sheet.content = song.sheet.original;
+      delete song.sheet.original;
+      delete song.sheet.edited;
+      pasteText = plainText(song.sheet.content);
+      save('Original-Sheet wiederhergestellt.');
     });
     if (!pasteOpen) return;
     const area = view.querySelector('#paste-text');
@@ -392,9 +403,18 @@ export async function songView(view, id) {
     if (!pasteText) area.focus();
     view.querySelector('#paste-cancel').addEventListener('click', () => { pasteOpen = false; render(); });
     view.querySelector('#paste-save').addEventListener('click', () => {
-      const content = convertPaste(pasteText);
+      const content = pastedContent();
       if (!content) { toast('Bitte zuerst Text einfügen.', { error: true }); return; }
-      song.sheet = { source: 'paste', format: 'ug', content, pasted: new Date().toISOString() };
+      if (song.sheet) {
+        if (content !== song.sheet.content && song.sheet.source !== 'paste' && !song.sheet.original) {
+          song.sheet.original = song.sheet.content;   // keep the downloaded version
+        }
+        song.sheet.content = content;
+        song.sheet.edited = new Date().toISOString();
+      } else {
+        song.sheet = { source: 'paste', format: 'ug', content, pasted: new Date().toISOString() };
+      }
+      pasteText = plainText(content);
       pasteOpen = false;
       save(`Sheet gespeichert (${countChords(content)} Akkorde).`);
     });
@@ -560,8 +580,12 @@ export async function songView(view, id) {
       <div class="card">
         <p class="muted small">${song.sheet ? (song.sheet.source === 'paste'
           ? `Eingefügt am ${esc(new Date(song.sheet.pasted).toLocaleDateString('de-DE'))}.`
-          : 'Von Ultimate Guitar.') : 'Noch kein Sheet.'}</p>
-        <button class="btn" id="paste-open-2">${song.sheet ? (song.sheet.source === 'paste' ? 'Sheet bearbeiten' : 'Sheet ersetzen …') : 'Sheet einfügen'}</button>
+          : 'Von Ultimate Guitar.') : 'Noch kein Sheet.'}${song.sheet?.edited
+          ? ` Bearbeitet am ${esc(new Date(song.sheet.edited).toLocaleDateString('de-DE'))}.` : ''}</p>
+        <div class="btn-row tight">
+          <button class="btn" id="paste-open-2">${song.sheet ? 'Sheet bearbeiten' : 'Sheet einfügen'}</button>
+          ${song.sheet?.original ? '<button class="btn" id="sheet-restore">Original wiederherstellen</button>' : ''}
+        </div>
       </div>
 
       <h2>Capo und Transpose</h2>

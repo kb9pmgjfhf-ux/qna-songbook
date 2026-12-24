@@ -1,4 +1,7 @@
 // QNA Songbook – app shell: simple hash router and the first views.
+import { repertoireView } from './repertoire.js';
+import { suggestView } from './suggest.js';
+import { statsView } from './stats.js';
 import * as db from './db.js';
 import { ROLES, getRole, setRole } from './settings.js';
 import { esc, toast, shareJson, applyTheme, isLight, toggleTheme } from './util.js';
@@ -257,6 +260,9 @@ const routes = {
   setlist: (id) => setlistView(view, decodeURIComponent(id || '')),
   live: (action, param) => liveView(view, action, param),
   gig: (id) => gigView(view, decodeURIComponent(id || '')),
+  repertoire: () => repertoireView(view),
+  vorschlag: () => suggestView(view),
+  statistik: () => statsView(view),
   einstellungen: settingsView,
 };
 
@@ -267,7 +273,7 @@ async function render() {
   const [first, ...params] = location.hash.replace(/^#\/?/, '').split('/');
   let name = first;
   if (!(name in routes)) name = getRole() ? 'bibliothek' : 'einstellungen';
-  const tab = { song: 'bibliothek', setlist: 'setlists', gig: 'live' }[name] || name;
+  const tab = { song: 'bibliothek', setlist: 'setlists', gig: 'live', repertoire: 'setlists', vorschlag: 'setlists', statistik: 'live' }[name] || name;
   document.querySelectorAll('.tabs a').forEach((a) => {
     a.classList.toggle('active', a.dataset.route === tab);
   });

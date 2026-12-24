@@ -39,6 +39,13 @@ function formatDate(iso) {
   return `${d}.${m}.${y}`;
 }
 
+/** ★ for wished songs, ⛔ for no-gos of this gig. */
+export function gigMark(list, songId) {
+  if (list?.gig?.nogos?.includes(songId)) return '<span class="gig-mark nogo" title="No-Go">⛔</span> ';
+  if (list?.gig?.wishes?.includes(songId)) return '<span class="gig-mark wish" title="Wunsch">★</span> ';
+  return '';
+}
+
 // ---------- sharing a single setlist ----------
 
 /** File with one setlist. Songs are referenced by id; artist/title help if an id is unknown. */
@@ -52,7 +59,8 @@ async function exportSetlist(list) {
     exported: new Date().toISOString(),
     from: person ? ROLES[person]?.label : null,
     setlist: list,
-    songs: allIds(list).map((id) => ({ id, artist: byId.get(id)?.artist || '', title: byId.get(id)?.title || '' })),
+    songs: [...new Set([...allIds(list), ...(list.gig?.wishes || []), ...(list.gig?.nogos || [])])]
+      .map((id) => ({ id, artist: byId.get(id)?.artist || '', title: byId.get(id)?.title || '' })),
   };
   await shareJson(`Setlist ${fileSafe(list.name)}.json`, data);
 }
@@ -87,6 +95,15 @@ export async function importSetlist(data) {
       return id;
     });
   }
+  if (list.gig) {
+    for (const k of ['wishes', 'nogos']) {
+      list.gig[k] = (list.gig[k] || []).map((id) => {
+        if (byId.has(id)) return id;
+        const i = info.get(id);
+        return (i && byName.get(normalize(`${i.artist}|${i.title}`))) || null;
+      }).filter(Boolean);
+    }
+  }
   if (Object.keys(unknown).length) list.unknown = unknown; else delete list.unknown;
 
   const from = data.from ? ` von ${data.from}` : '';
@@ -120,6 +137,8 @@ export async function setlistsView(view) {
     <div class="title-row">
       <h1>Setlists</h1>
       <span class="btn-row tight">
+        <a class="btn" href="#/repertoire">Repertoireliste</a>
+        <a class="btn" href="#/vorschlag">Vorschlag …</a>
         <label class="btn">Setlist importieren …
           <input type="file" id="setlist-file" accept=".json,application/json" hidden></label>
         <button class="btn primary" id="new-list">+ Neue Setlist</button>
@@ -177,6 +196,7 @@ export async function setlistView(view, id) {
   let addTarget = list.sets.length - 1;
   let addOpen = false;
   let addQuery = '';
+  let gigOpen = false;
 
   async function save(message) {
     list.editedAt = new Date().toISOString();
@@ -193,11 +213,12 @@ export async function setlistView(view, id) {
     }
     const capoWarn = s.capo === null || s.capo === undefined || s.capoCheck;
     const now = gig && (gig.posSong ?? gig.current) === sid;
-    return `<li class="set-row ${now ? 'gig-now' : ''} ${played.has(sid) ? 'gig-played' : ''}" data-id="${esc(sid)}">
+    const mark = gigMark(list, sid);
+    return `<li class="set-row ${now ? 'gig-now' : ''} ${played.has(sid) ? 'gig-played' : ''} ${list.gig?.nogos?.includes(sid) ? 'nogo' : ''}" data-id="${esc(sid)}">
       <span class="drag" aria-label="Ziehen">⠿</span>
       <span class="num">${number}</span>
       <a class="song-main" href="#/song/${encodeURIComponent(sid)}">
-        <b>${esc(s.title)}${played.has(sid) ? ' <span class="played">✓</span>' : ''}</b><span class="muted">${esc(s.artist)}</span></a>
+        <b>${mark}${esc(s.title)}${played.has(sid) ? ' <span class="played">✓</span>' : ''}</b><span class="muted">${esc(s.artist)}</span></a>
       <span class="song-badges">
         <span class="badge ${capoWarn ? 'warn' : ''}">${esc(capoText(s.capo))}${s.capoCheck && s.capo != null ? ' ?' : ''}</span>
         <span class="dur muted">${esc(formatDuration(s.durationSec))}</span>
@@ -227,6 +248,7 @@ export async function setlistView(view, id) {
           <button class="btn small danger" id="delete-list">Löschen</button>
         </span>
       </div>
+      ${gigInfoHtml()}
       <div id="sets">
         ${list.sets.map((set, si) => `
           ${si ? '<div class="pause">Pause</div>' : ''}
@@ -244,6 +266,66 @@ export async function setlistView(view, id) {
       </div>
       ${addOpen ? addPanel() : ''}`;
     bind();
+  }
+
+  // ----- gig infos: place, schedule, wishes, no-gos -----
+
+  function gigInfoHtml() {
+    const g = list.gig || {};
+    const pickList = (key, label, hint) => `
+      <div class="gig-pick" data-pick="${key}">
+        <span class="muted small">${label}</span>
+        <div class="chips">${(g[key] || []).map((sid) => `<span class="chip on">${key === 'wishes' ? '★' : '⛔'} ${esc(byId.get(sid)?.title || sid)}
+          <button class="chip-x" data-unpick="${key}:${esc(sid)}" aria-label="Entfernen">✕</button></span>`).join('')}</div>
+        <input type="search" class="info-input" data-pick-search="${key}" placeholder="${hint}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <ul class="song-list pick-results" data-pick-results="${key}"></ul>
+      </div>`;
+    const count = (g.wishes?.length || 0) + (g.nogos?.length || 0);
+    return `<details class="gig-info card" ${gigOpen ? 'open' : ''}>
+      <summary><b>Gig-Infos</b> <span class="muted">${[g.place, count ? `${g.wishes?.length || 0} Wünsche · ${g.nogos?.length || 0} No-Gos` : '']
+        .filter(Boolean).map(esc).join(' · ') || 'Ort, Ablauf, Wünsche, No-Gos'}</span></summary>
+      <div class="rep-form">
+        <label>Ort <input class="info-input" data-gig="place" value="${esc(g.place || '')}" placeholder="z. B. Weingut Müller, Bad Dürkheim"></label>
+        <label>Ablauf <textarea class="info-input" data-gig="ablauf" rows="4" placeholder="z. B. 14:00 Trauung · 15:00 Sektempfang · ab 21:00 Party">${esc(g.ablauf || '')}</textarea></label>
+        ${pickList('wishes', 'Wunschsongs (★ in Setlist und Live-Modus)', 'Wunschsong suchen …')}
+        <label>Weitere Wünsche / Infos des Paares <textarea class="info-input" data-gig="wishText" rows="2">${esc(g.wishText || '')}</textarea></label>
+        ${pickList('nogos', 'No-Gos (⛔, Warnung im Live-Modus)', 'Song suchen, der nicht gespielt werden soll …')}
+        <label>Weitere No-Gos <textarea class="info-input" data-gig="nogoText" rows="2" placeholder="z. B. kein Helene Fischer, nichts über Ex-Freundinnen">${esc(g.nogoText || '')}</textarea></label>
+      </div>
+    </details>`;
+  }
+
+  function bindGigInfo() {
+    const box = view.querySelector('.gig-info');
+    box.addEventListener('toggle', () => { gigOpen = box.open; });
+    box.querySelectorAll('[data-gig]').forEach((el) => el.addEventListener('change', () => {
+      list.gig = { ...(list.gig || {}), [el.dataset.gig]: el.value.trim() };
+      save();
+    }));
+    box.querySelectorAll('[data-pick-search]').forEach((input) => input.addEventListener('input', () => {
+      const key = input.dataset.pickSearch;
+      const tokens = normalize(input.value).split(/\s+/).filter(Boolean);
+      const results = box.querySelector(`[data-pick-results="${key}"]`);
+      const hits = tokens.length ? songs.filter((x) => tokens.every((t) => normalize(`${x.title} ${x.artist}`).includes(t))).slice(0, 8) : [];
+      results.innerHTML = hits.map((x) => `<li><button class="add-row" data-pick-add="${key}:${esc(x.id)}">
+        <span class="song-main"><b>${esc(x.title)}</b><span class="muted">${esc(x.artist)}</span></span><span class="add-mark">+</span></button></li>`).join('');
+      results.querySelectorAll('[data-pick-add]').forEach((b) => b.addEventListener('click', async () => {
+        const [k, sid] = b.dataset.pickAdd.split(':');
+        const g = list.gig = { ...(list.gig || {}) };
+        g[k] = [...new Set([...(g[k] || []), sid])];
+        const other = k === 'wishes' ? 'nogos' : 'wishes';
+        g[other] = (g[other] || []).filter((x) => x !== sid);
+        await save();
+        render();
+        view.querySelector(`[data-pick-search="${k}"]`)?.focus();
+      }));
+    }));
+    box.querySelectorAll('[data-unpick]').forEach((b) => b.addEventListener('click', async () => {
+      const [k, sid] = b.dataset.unpick.split(':');
+      list.gig[k] = (list.gig[k] || []).filter((x) => x !== sid);
+      await save();
+      render();
+    }));
   }
 
   // ----- add songs panel -----
@@ -288,6 +370,7 @@ export async function setlistView(view, id) {
   // ----- events -----
 
   function bind() {
+    bindGigInfo();
     view.querySelector('#list-name').addEventListener('change', (e) => {
       list.name = e.target.value.trim() || 'Ohne Namen';
       save();

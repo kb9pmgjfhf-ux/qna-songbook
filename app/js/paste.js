@@ -14,23 +14,30 @@ export function isChord(token) {
   return CHORD.test(token);
 }
 
-/** A line made only of chords (and bar lines, "x2" …) with at least one chord. */
+// Authors decorate chords: "|F", "(D*)", "Asus2,". Strip that before testing.
+function core(token) {
+  return token.replace(/^[(|]+/, '').replace(/[)|*,.:]+$/, '');
+}
+
+// Other things that may stand on a chord line: bars, repeats, fingerings (320003), arrows …
+const FILLER = /^(x?\d+x?|\(?\d+x\)?|\(?x\d+\)?|[0-9x]{6}|_+|=+|-+|\*+|>|->|N\.?C\.?|%|\/|\.\.\.?)$/i;
+
+/** A line made only of chords (and bar lines, "x2", fingerings …) with at least one chord. */
 function isChordLine(line) {
-  const tokens = line.trim().split(/\s+/).filter(Boolean);
+  const tokens = line.trim().split(/[\s|]+/).filter(Boolean);
   if (!tokens.length) return false;
   let chords = 0;
   for (const t of tokens) {
-    if (isChord(t)) chords++;
-    else if (!EXTRA.test(t)) return false;
+    if (isChord(core(t))) chords++;
+    else if (!FILLER.test(t) && !EXTRA.test(t)) return false;
   }
   return chords > 0;
 }
 
 function markChords(line) {
-  return line.replace(/\S+/g, (t) => {
-    if (!isChord(t)) return t;
-    const bare = t.replace(/^\(|\)$/g, '');
-    return t.replace(bare, `[ch]${bare}[/ch]`);
+  return line.replace(/[^\s|]+/g, (t) => {
+    const c = core(t);
+    return isChord(c) ? t.replace(c, `[ch]${c}[/ch]`) : t;
   });
 }
 
@@ -58,23 +65,47 @@ function hasInlineChords(line) {
   return m.some((b) => isChord(b.slice(1, -1))) && line.replace(/\[[^\]]+\]/g, '').trim().length > 0;
 }
 
-export function convertPaste(text) {
-  const raw = String(text || '').replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(/\u00a0/g, ' ');
-  if (raw.includes('[ch]')) return raw.trim();   // already in Ultimate Guitar's format
-  const out = [];
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) { out.push(''); continue; }
-    if (SECTION.test(trimmed) && !isChordLine(trimmed)) {
+function clean(text) {
+  return String(text || '').replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(/\u00a0/g, ' ');
+}
+
+/** One pasted line -> one or two lines in the app format. */
+function convertLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return [''];
+  if (SECTION.test(trimmed) && !isChordLine(trimmed)) {
+    const word = trimmed.match(/^\[?\s*[^\s:\]]+(\s+\d+)?/)[0];
+    const rest = trimmed.slice(word.length).replace(/^[\]\s:]+/, '');
+    if (!rest || !rest.split(/[\s|]+/).some((t) => isChord(core(t)))) {
       const name = trimmed.replace(/^\[|\]$|:$/g, '').trim();
-      out.push(`[${name.charAt(0).toUpperCase()}${name.slice(1)}]`);
-      continue;
+      return [`[${name.charAt(0).toUpperCase()}${name.slice(1)}]`];
     }
-    if (isChordLine(line)) { out.push(markChords(line.trimEnd())); continue; }
-    if (hasInlineChords(line)) { out.push(...splitInline(line)); continue; }
-    out.push(line.trimEnd());
+    return [markChords(line.trimEnd())];      // "Intro: G D Em" keeps its chords
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (isChordLine(line)) return [markChords(line.trimEnd())];
+  if (hasInlineChords(line)) return splitInline(line);
+  return [line.trimEnd()];
+}
+
+export function convertPaste(text) {
+  const raw = clean(text);
+  if (raw.includes('[ch]')) return raw.trim();   // already in Ultimate Guitar's format
+  return raw.split('\n').flatMap(convertLine).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Edited text of an existing sheet: lines that are unchanged keep their original
+ * chord marks (exactly as on Ultimate Guitar); only changed or new lines are detected anew.
+ */
+export function convertEdited(text, originalContent) {
+  const known = new Map();
+  for (const line of String(originalContent || '').split('\n')) {
+    const plain = plainText(line).trimEnd();
+    if (!known.has(plain) || line.includes('[ch]')) known.set(plain, line);
+  }
+  return clean(text).split('\n')
+    .flatMap((line) => (known.has(line.trimEnd()) ? [known.get(line.trimEnd())] : convertLine(line)))
+    .join('\n').trim();
 }
 
 /** Back to plain text for editing a pasted sheet. */
