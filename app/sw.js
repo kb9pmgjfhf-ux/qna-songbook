@@ -3,7 +3,7 @@
 // ("stale while revalidate"). New versions arrive with the next start of the app.
 // Songs and setlists are not here – they live in the browser database (IndexedDB).
 
-const CACHE = 'qna-app-v6';
+const CACHE = 'qna-app-v7';
 const FILES = [
   './',
   'index.html',
