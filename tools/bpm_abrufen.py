@@ -5,8 +5,6 @@ Run from the project folder (needs internet, takes a few minutes):
 
 Reads daten/bibliothek.json, writes
   daten/bpm.json                 – all results (used by excel_zu_bibliothek.py)
-  daten/bpm-ergaenzung.json      – file to import in the app: adds BPM without
-                                   touching anything else (capo, labels, setlists …)
 Songs that are already in daten/bpm.json are skipped; delete the file to start over.
 
 Deezer's values are a good starting point, but sometimes doubled or halved
@@ -23,7 +21,6 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, 'daten', 'bibliothek.json')
 OUT = os.path.join(ROOT, 'daten', 'bpm.json')
-PATCH = os.path.join(ROOT, 'daten', 'bpm-ergaenzung.json')
 API = 'https://api.deezer.com'
 DELAY = 0.4  # Deezer allows 50 requests per 5 seconds; we stay far below
 
@@ -101,17 +98,10 @@ def main():
             json.dump(results, open(OUT, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     json.dump(results, open(OUT, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 
-    patch = {
-        'format': 'qna-ergaenzung',
-        'version': 1,
-        'fields': ['bpm', 'bpmCheck'],
-        'songs': [{'id': k, 'bpm': v['bpm'], 'bpmCheck': v['check']} for k, v in results.items() if v['bpm']],
-    }
-    json.dump(patch, open(PATCH, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     found = sum(1 for v in results.values() if v['bpm'])
     check = sum(1 for v in results.values() if v['bpm'] and v['check'])
     print(f'Fertig: {found} von {len(results)} mit BPM, davon {check} „bitte prüfen“.')
-    print('Für die App:', os.path.relpath(PATCH, ROOT))
+    print('Danach: python3 tools/excel_zu_bibliothek.py')
 
 
 if __name__ == '__main__':

@@ -189,12 +189,13 @@ def main():
                 s['bpmCheck'] = 'gemessen, bitte prüfen'
                 s['bpmSource'] = 'acousticbrainz'
 
-    # labels from tools/label_vorschlaege.py
-    labels_file = os.path.join(OUT_DIR, 'label-ergaenzung.json')
-    if os.path.exists(labels_file):
-        labels = {x['id']: x['tags'] for x in json.load(open(labels_file, encoding='utf-8'))['songs']}
+    # labels: the list in tools/label_vorschlaege.py
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from label_vorschlaege import LABELS
+    for label, ids in LABELS.items():
         for s in songs:
-            s['tags'] = sorted(set(s.get('tags') or []) | set(labels.get(s['id'], [])))
+            if s['id'] in ids and label not in s['tags']:
+                s['tags'].append(label)
 
     by_id = {s['id']: s for s in songs}
     gigs = {}

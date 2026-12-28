@@ -7,8 +7,7 @@ Sources (free, no account):
   BPM:    MusicBrainz (finds the recording) + AcousticBrainz (measured tempo).
 Medleys ("A / B") are skipped: their length depends on your own arrangement.
 
-Writes daten/luecken.json (results) and daten/luecken-ergaenzung.json
-(import in the app: fills only empty fields, everything else stays).
+Writes daten/luecken.json; excel_zu_bibliothek.py fills empty fields from it.
 """
 import json
 import os
@@ -22,7 +21,6 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, 'daten', 'bibliothek.json')
 OUT = os.path.join(ROOT, 'daten', 'luecken.json')
-PATCH = os.path.join(ROOT, 'daten', 'luecken-ergaenzung.json')
 UA = 'SetlistTool/0.1 ( noreply@example.org )'
 
 
@@ -121,23 +119,9 @@ def main():
             print(f"BPM    {label}: {bpm or '–'} ({note})")
         json.dump(results, open(OUT, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 
-    entries = []
-    for sid, r in results.items():
-        e = {'id': sid}
-        if r.get('durationSec'):
-            e['durationSec'] = r['durationSec']
-            e['durationNote'] = 'Länge der Originalaufnahme'
-        if r.get('bpm'):
-            e['bpm'] = r['bpm']
-            e['bpmCheck'] = 'gemessen, bitte prüfen'
-            e['bpmSource'] = 'acousticbrainz'
-        if len(e) > 1:
-            entries.append(e)
-    patch = {'format': 'qna-ergaenzung', 'version': 1, 'mode': 'fill',
-             'fields': ['durationSec', 'durationNote', 'bpm', 'bpmCheck', 'bpmSource'], 'songs': entries}
-    json.dump(patch, open(PATCH, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    print(f"Fertig: {sum(1 for e in entries if 'durationSec' in e)} Längen, {sum(1 for e in entries if 'bpm' in e)} BPM.")
-
+    lengths = sum(1 for r in results.values() if r.get('durationSec'))
+    bpms = sum(1 for r in results.values() if r.get('bpm'))
+    print(f'Fertig: {lengths} Längen, {bpms} BPM. Danach: python3 tools/excel_zu_bibliothek.py')
 
 if __name__ == '__main__':
     main()

@@ -1,12 +1,9 @@
-"""Suggested starting labels for the existing songs.
+"""Labels of the songs: the list below is the source; excel_zu_bibliothek.py reads it.
 
     python3 tools/label_vorschlaege.py
 
-Writes
-  daten/Label-Vorschlaege.md     – list to review (by label)
-  daten/label-ergaenzung.json    – file to import in the app; it only ADDS labels,
-                                   labels you already set in the app stay.
-Edit the lists below (song ids) and run again to change the suggestion.
+Writes daten/Labelliste.md, the list to review (by label).
+Edit the lists below (song ids), then run this script and excel_zu_bibliothek.py.
 
 Basis: the songs themselves (mood, lyrics, how well known), your setlists
 (wedding vs. pub gigs) and the tempo from the Excel. Tempo and language are
@@ -92,17 +89,7 @@ def main():
             assert i in songs, f'{i} unbekannt'
             tags.setdefault(i, []).append(label)
 
-    patch = {
-        'format': 'qna-ergaenzung',
-        'version': 1,
-        'fields': ['tags'],
-        'mode': 'add',
-        'songs': [{'id': i, 'tags': t} for i, t in sorted(tags.items())],
-    }
-    json.dump(patch, open(os.path.join(ROOT, 'daten', 'label-ergaenzung.json'), 'w', encoding='utf-8'),
-              ensure_ascii=False, indent=1)
-
-    lines = ['# Label-Vorschläge zum Prüfen', '',
+    lines = ['# Labelliste', '',
              f'{len(tags)} von {len(songs)} Songs haben mindestens ein Label. '
              'Tempo und Sprache sind eigene Filter und deshalb keine Labels.', '']
     for label, ids in LABELS.items():
@@ -114,8 +101,8 @@ def main():
     without = sorted((s for i, s in songs.items() if i not in tags), key=lambda s: s['artist'].lower())
     lines += [f'## Ohne Label ({len(without)})', '']
     lines += [f"- {s['artist']} – {s['title']}  ·  {s.get('tempo') or '–'}  ·  {s['id']}" for s in without]
-    open(os.path.join(ROOT, 'daten', 'Label-Vorschlaege.md'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
-    print(f'{len(tags)} Songs mit Labels. Geschrieben: daten/Label-Vorschlaege.md, daten/label-ergaenzung.json')
+    open(os.path.join(ROOT, 'daten', 'Labelliste.md'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+    print(f'{len(tags)} Songs mit Labels. Geschrieben: daten/Labelliste.md')
 
 
 if __name__ == '__main__':
