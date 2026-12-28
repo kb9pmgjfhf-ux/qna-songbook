@@ -350,7 +350,7 @@ if ('serviceWorker' in navigator
       const worker = reg.installing;
       worker?.addEventListener('statechange', () => {
         if (worker.state === 'activated' && navigator.serviceWorker.controller) {
-          toast('Neue Version geladen – wird beim nächsten Start aktiv.');
+          toast('Neue Version geladen – App schließen und neu öffnen, dann ist sie aktiv.');
         }
       });
     });

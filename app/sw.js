@@ -3,7 +3,7 @@
 // ("stale while revalidate"). New versions arrive with the next start of the app.
 // Songs and setlists are not here – they live in the browser database (IndexedDB).
 
-const CACHE = 'qna-app-v10';
+const CACHE = 'qna-app-v11';
 const FILES = [
   './',
   'index.html',
@@ -35,7 +35,9 @@ const FILES = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE)
+    .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -53,7 +55,9 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const cached = await cache.match(req, { ignoreSearch: true });
-    const fresh = fetch(req)
+    // no-cache: always ask GitHub whether the file changed (otherwise the browser may
+    // keep an old copy for up to 10 minutes and the update arrives one start later)
+    const fresh = fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) cache.put(req, res.clone());
         return res;
