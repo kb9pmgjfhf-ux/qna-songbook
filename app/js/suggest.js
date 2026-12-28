@@ -3,6 +3,7 @@
 // normal setlist that you then adjust in the editor.
 
 import * as db from './db.js';
+import { withLiveTimes, seconds } from './livetimes.js';
 import { esc, toast, formatDuration, STATUS } from './util.js';
 
 const KEY = 'qna.suggest';
@@ -61,11 +62,11 @@ export function buildSuggestion(songs, opt, plays) {
     let sec = 0;
     while (pool.length && sec < target - 90) {
       // take the first song that does not overshoot the set by more than 2 minutes
-      const idx = pool.findIndex((s) => sec + (s.durationSec || UNKNOWN_SEC) <= target + 120);
+      const idx = pool.findIndex((s) => sec + (seconds(s) || UNKNOWN_SEC) <= target + 120);
       if (idx < 0) break;
       const [s] = pool.splice(idx, 1);
       picked.push(s);
-      sec += s.durationSec || UNKNOWN_SEC;
+      sec += seconds(s) || UNKNOWN_SEC;
     }
     sets.push({ name: `Set ${i + 1}`, songs: arrange(picked, opt.order), sec });
   }
@@ -73,7 +74,7 @@ export function buildSuggestion(songs, opt, plays) {
 }
 
 export async function suggestView(view) {
-  const [songs, sessions] = await Promise.all([db.getAll('songs'), db.getAll('sessions')]);
+  const [songs, sessions] = await Promise.all([db.getAll('songs').then(withLiveTimes), db.getAll('sessions')]);
   const plays = new Map();
   sessions.sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || '')).slice(0, 10)
     .forEach((g) => (g.played || []).forEach((p) => p.songId && plays.set(p.songId, (plays.get(p.songId) || 0) + 1)));
@@ -128,7 +129,7 @@ export async function suggestView(view) {
       ${result.sets.map((set) => `
         <div class="card">
           <b>${esc(set.name)}</b> <span class="muted">· ${set.songs.length} Songs · ${formatDuration(set.sec)}</span>
-          <ol class="sug-list">${set.songs.map((s) => `<li>${esc(s.title)} <span class="muted">${esc(s.artist)}${s.tempo ? ` · ${esc(s.tempo)}` : ''}${s.durationSec ? '' : ' · Länge ?'}</span></li>`).join('')}</ol>
+          <ol class="sug-list">${set.songs.map((s) => `<li>${esc(s.title)} <span class="muted">${esc(s.artist)}${s.tempo ? ` · ${esc(s.tempo)}` : ''}${seconds(s) ? '' : ' · Länge ?'}</span></li>`).join('')}</ol>
         </div>`).join('')}`;
     bind();
   }

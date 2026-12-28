@@ -218,6 +218,14 @@ def main():
             'sets': [{'name': 'Set 1', 'songIds': [sid for _, sid in items]}],
         })
 
+    # Time of this build as the change time: in a merge on the iPad the Excel version
+    # wins over older changes on the device, newer changes there stay.
+    stamp = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime()) + 'Z'
+    for s in songs:
+        s.setdefault('editedAt', stamp)
+    for l in setlists:
+        l.setdefault('editedAt', stamp)
+
     library = {
         'format': 'qna-bibliothek',
         'version': 1,

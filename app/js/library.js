@@ -5,6 +5,7 @@ import { ROLES, getRole, setRole, getSheetSize, setSheetSize } from './settings.
 import { viewFor, transposeKey, instrumentRole, moritzInstrument } from './chords.js';
 import { PERSONS, getNote, setNote, splitRemark } from './notes.js';
 import { renderSheet, originalKey } from './sheet.js';
+import { liveTimes } from './livetimes.js';
 import { convertPaste, convertEdited, plainText, countChords } from './paste.js';
 
 const DECADES = ['50er', '60er', '70er', '80er', '90er', '00er', '10er', '20er'];
@@ -141,6 +142,8 @@ export async function libraryView(view) {
     <div id="filter-panel" class="filter-panel" ${state.open ? '' : 'hidden'}></div>
     <div class="lib-meta">
       <span id="lib-count" class="muted"></span>
+      <a href="#/baustellen" class="lib-link">Baustellen</a>
+      <a href="#/probe" class="lib-link">Probe</a>
       <label class="muted">Sortieren:
         <select id="lib-sort">
           <option value="artist" ${state.sort === 'artist' ? 'selected' : ''}>Interpret</option>
@@ -275,6 +278,7 @@ export async function songView(view, id) {
     return;
   }
   const allSongs = await db.getAll('songs');
+  const live = liveTimes(allSongs, await db.getAll('sessions')).get(song.id);
   const knownTags = [...new Set([...SUGGESTED_TAGS, ...allSongs.flatMap((s) => s.tags || [])])]
     .sort((a, b) => a.localeCompare(b, 'de'));
 
@@ -340,7 +344,8 @@ export async function songView(view, id) {
         `<button class="chip ${(song.features || []).includes(f) ? 'on' : ''}" data-feature="${esc(f)}">${esc(f)}</button>`).join('')}</div>`)}
       <div class="info-pair">
         ${row('Länge (m:ss)', `${text('duration', song.durationSec ? formatDuration(song.durationSec) : '', 'inputmode="numeric" placeholder="3:40"')}
-          <div class="muted small">${song.durationSec && song.durationNote ? esc(song.durationNote) : ''}</div>`)}
+          <div class="muted small">${song.durationSec && song.durationNote ? esc(song.durationNote) : ''}${live
+            ? `${song.durationSec && song.durationNote ? ' · ' : ''}live gespielt: ca. ${formatDuration(live.sec)} (${live.count}× gemessen, zählt für Setlists)` : ''}</div>`)}
         ${row('BPM', `<div class="bpm-row">${text('bpm', song.bpm ?? '', 'inputmode="numeric"')}
             <button class="btn" id="tap" title="Im Takt mindestens 4× tippen">♩ Tap</button></div>
           <div class="muted small" id="bpm-note">${song.bpm ? `${bpmSourceText(song)}${song.bpmCheck ? ` · ${esc(song.bpmCheck)}` : ''}` : 'Im Takt auf „Tap“ tippen, um das Tempo zu messen.'}</div>`)}
@@ -543,7 +548,8 @@ export async function songView(view, id) {
       </div>`;
 
     view.innerHTML = `
-      <a href="${esc(backTo)}" class="back">‹ ${backTo.startsWith('#/setlist') ? 'Setlist' : 'Bibliothek'}</a>
+      <a href="${esc(backTo)}" class="back">‹ ${{ '#/baustellen': 'Baustellen', '#/probe': 'Probe' }[backTo]
+        || (backTo.startsWith('#/setlist') ? 'Setlist' : 'Bibliothek')}</a>
       <h1>${esc(song.title)} <span class="muted">· ${esc(song.artist)}</span></h1>
 
       ${noteBlock()}

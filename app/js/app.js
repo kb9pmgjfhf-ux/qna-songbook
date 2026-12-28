@@ -1,7 +1,10 @@
 // QNA Songbook – app shell: simple hash router and the first views.
 import { repertoireView } from './repertoire.js';
+import { planMerge, planText } from './merge.js';
 import { suggestView } from './suggest.js';
 import { statsView } from './stats.js';
+import { todoView } from './todo.js';
+import { probeView } from './probe.js';
 import * as db from './db.js';
 import { ROLES, getRole, setRole } from './settings.js';
 import { esc, toast, shareJson, applyTheme, isLight, toggleTheme } from './util.js';
@@ -103,8 +106,8 @@ async function settingsView() {
         <button class="btn" id="export-btn" ${songCount ? '' : 'disabled'}>Backup exportieren</button>
       </div>
       ${backupText()}
-      <p class="muted">Import ersetzt die komplette Bibliothek auf diesem Gerät.
-        Vorher am besten ein Backup exportieren.</p>
+      <p class="muted">Import führt zusammen: Neue Songs und Setlists kommen dazu, bei Unterschieden
+        gewinnt die neuere Änderung. Vorher zeigt die App, was sich ändert. Komplett ersetzen geht auch.</p>
     </div>
 
     <h2>Fußpedal testen</h2>
@@ -166,7 +169,6 @@ async function renderRemarks() {
     const row = b.closest('[data-id]');
     const song = await db.get('songs', row.dataset.id);
     splitRemark(song, b.dataset.split);
-    song.editedAt = new Date().toISOString();
     await db.put('songs', song);
     row.remove();
     const left = box.querySelectorAll('.remark-row').length;
@@ -196,7 +198,7 @@ async function onImport(e) {
     const fresh = (data.songs || []).filter((x) => x?.id && x.title && x.artist && !have.has(x.id));
     if (!fresh.length) { toast('Alle Songs aus der Datei sind schon vorhanden.'); return; }
     if (!confirm(`${fresh.length > 1 ? `${fresh.length} neue Songs` : 'Einen neuen Song'} hinzufügen?\n\n${fresh.map((x) => `${x.artist} – ${x.title}`).join('\n')}`)) return;
-    for (const x of fresh) await db.put('songs', x);
+    for (const x of fresh) await db.put('songs', x, { keepTime: true });
     toast(`${fresh.length} Song${fresh.length > 1 ? 's' : ''} hinzugefügt.`);
     render();
     return;
@@ -222,23 +224,45 @@ async function onImport(e) {
     toast(problem, { error: true });
     return;
   }
-  const current = await db.count('songs');
-  const question = `${data.songs.length} Songs und ${(data.setlists || []).length} Setlists importieren?`
-    + (current ? `\n\nDie ${current} Songs auf diesem Gerät werden dabei ersetzt. Persönliche Notizen bleiben erhalten, jeweils die neuere.` : '');
-  if (!confirm(question)) return;
+  const local = {
+    songs: await db.getAll('songs'), setlists: await db.getAll('setlists'), sessions: await db.getAll('sessions'),
+  };
   try {
-    // Personal notes: keep the newer one per person, so nobody loses notes through an import.
-    const local = new Map((await db.getAll('songs')).map((x) => [x.id, x]));
-    data.songs = data.songs.map((x) => mergeIncoming(x, local.get(x.id)));
+    // Empty device: simply take the file.
+    if (!local.songs.length) {
+      if (!confirm(`${data.songs.length} Songs und ${(data.setlists || []).length} Setlists importieren?`)) return;
+      await db.replaceLibrary(data);
+      await afterImport(`${data.songs.length} Songs importiert.`);
+      return;
+    }
+    // Otherwise merge: per song and setlist the newer change wins, nothing else is touched.
+    const plan = planMerge(data, local);
+    const lines = planText(plan);
+    if (!lines.length) {
+      toast('Keine Unterschiede – diese Datei ist schon auf dem Gerät.');
+      return;
+    }
+    if (confirm(`Bibliothek zusammenführen?\n\n${lines.join('\n\n')}\n\nPersönliche Notizen: jeweils die neuere.`)) {
+      await db.applyMerge(plan);
+      await afterImport(`Zusammengeführt: ${plan.newSongs.length} neu, ${plan.updatedSongs.length} aktualisiert.`);
+      return;
+    }
+    if (!confirm(`Stattdessen die komplette Bibliothek ERSETZEN?\n\nAlle ${local.songs.length} Songs und Setlists auf diesem Gerät werden durch die Datei ersetzt. Persönliche Notizen bleiben erhalten, jeweils die neuere.`)) return;
+    const byId = new Map(local.songs.map((x) => [x.id, x]));
+    data.songs = data.songs.map((x) => mergeIncoming(x, byId.get(x.id)));
     await db.replaceLibrary(data);
-    localStorage.setItem('qna.lastBackup', new Date().toISOString());   // the imported file is the backup
-    // Ask the browser to keep our data (protects against automatic cleanup).
-    if (navigator.storage?.persist) await navigator.storage.persist();
-    toast(`${data.songs.length} Songs importiert.`);
-    render();
+    await afterImport(`${data.songs.length} Songs importiert (ersetzt).`);
   } catch (err) {
     toast('Import fehlgeschlagen: ' + err.message, { error: true });
   }
+}
+
+async function afterImport(message) {
+  localStorage.setItem('qna.lastBackup', new Date().toISOString());   // the imported file is the backup
+  // Ask the browser to keep our data (protects against automatic cleanup).
+  if (navigator.storage?.persist) await navigator.storage.persist();
+  toast(message);
+  render();
 }
 
 async function onExport() {
@@ -263,6 +287,8 @@ const routes = {
   repertoire: () => repertoireView(view),
   vorschlag: () => suggestView(view),
   statistik: () => statsView(view),
+  baustellen: () => todoView(view),
+  probe: () => probeView(view),
   einstellungen: settingsView,
 };
 
@@ -273,7 +299,7 @@ async function render() {
   const [first, ...params] = location.hash.replace(/^#\/?/, '').split('/');
   let name = first;
   if (!(name in routes)) name = getRole() ? 'bibliothek' : 'einstellungen';
-  const tab = { song: 'bibliothek', setlist: 'setlists', gig: 'live', repertoire: 'setlists', vorschlag: 'setlists', statistik: 'live' }[name] || name;
+  const tab = { song: 'bibliothek', setlist: 'setlists', gig: 'live', repertoire: 'setlists', vorschlag: 'setlists', statistik: 'live', baustellen: 'bibliothek', probe: 'bibliothek' }[name] || name;
   document.querySelectorAll('.tabs a').forEach((a) => {
     a.classList.toggle('active', a.dataset.route === tab);
   });
@@ -316,7 +342,7 @@ async function tidyValues() {
     for (const [field, m] of Object.entries(map)) {
       if (m[song[field]]) { song[field] = m[song[field]]; changed = true; }
     }
-    if (changed) await db.put('songs', song);
+    if (changed) await db.put('songs', song, { keepTime: true });
   }
   if (await db.count('songs')) await db.put('meta', { key: 'tidy-3', at: new Date().toISOString() });
 }

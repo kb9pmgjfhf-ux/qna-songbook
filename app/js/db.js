@@ -60,8 +60,14 @@ export function markChanged() {
   localStorage.setItem('qna.lastChange', new Date().toISOString());
 }
 
-export async function put(store, value) {
+/**
+ * Save one record. Songs get the time of the change (editedAt), so a later merge can
+ * tell which of two versions is newer; keepTime leaves it as it is (imports, cleanups).
+ */
+export async function put(store, value, { keepTime = false } = {}) {
   if (store !== 'meta') markChanged();
+  if (store === 'songs' && !keepTime) value.editedAt = new Date().toISOString();
+  if (store === 'songs') { delete value.liveSec; delete value.liveCount; }   // worked out, never saved
   const db = await open();
   const tx = db.transaction(store, 'readwrite');
   tx.objectStore(store).put(value);
@@ -109,6 +115,17 @@ export async function replaceLibrary(data) {
   return done(tx);
 }
 
+/** Write the result of a merge (see merge.js): only the listed records change. */
+export async function applyMerge(plan) {
+  const db = await open();
+  const tx = db.transaction(['songs', 'setlists', 'sessions', 'meta'], 'readwrite');
+  for (const s of plan.songs) tx.objectStore('songs').put(s);
+  for (const l of plan.setlists) tx.objectStore('setlists').put(l);
+  for (const g of plan.sessions) tx.objectStore('sessions').put(g);
+  tx.objectStore('meta').put({ key: 'import', at: new Date().toISOString(), source: plan.source || null, merged: true });
+  return done(tx);
+}
+
 /** Set only the listed fields on songs that exist on this device. Returns how many changed. */
 export async function patchSongs(patch) {
   const allowed = new Set(patch.fields || []);
@@ -126,6 +143,7 @@ export async function patchSongs(patch) {
       if (patch.mode === 'fill' && song[k] !== null && song[k] !== undefined && song[k] !== '') continue;
       song[k] = patch.mode === 'add' && Array.isArray(v) ? [...new Set([...(song[k] || []), ...v])] : v;
     }
+    song.editedAt = new Date().toISOString();
     store.put(song);
     changed++;
   }

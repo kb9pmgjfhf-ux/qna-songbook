@@ -1,6 +1,7 @@
 // Live mode: big sheet, page turning by tap or Bluetooth pedal, instant search,
 // "play next" queue, played-song log and capo/transpose "only for today".
 import * as db from './db.js';
+import { withLiveTimes, seconds } from './livetimes.js';
 import { esc, toast, normalize, formatDuration, capoText, isLight, toggleTheme } from './util.js';
 import { getRole } from './settings.js';
 import { viewFor, transposeKey, instrumentRole } from './chords.js';
@@ -14,7 +15,8 @@ const FORWARD_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter
 const BACK_KEYS = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
 
 const LIVE_SIZE_KEY = 'qna.liveSize';
-const getLiveSize = () => Number(localStorage.getItem(LIVE_SIZE_KEY)) || 22;
+// smaller start size on a phone, so most lines fit without scrolling sideways
+const getLiveSize = () => Number(localStorage.getItem(LIVE_SIZE_KEY)) || (innerWidth < 600 ? 14 : 22);
 const setLiveSize = (px) => localStorage.setItem(LIVE_SIZE_KEY, String(Math.min(44, Math.max(12, px))));
 
 // ---------- state of the running live view ----------
@@ -65,6 +67,8 @@ export async function liveView(view, action, param) {
       played: [],
       overrides: {},
     };
+    if (session.current) session.log = [{ songId: session.current, at: session.startedAt }];
+    if (setlist?.rehearsal) session.rehearsal = true;   // not kept as a gig, not in the GEMA log
     // date and place for the GEMA log, taken from the setlist if set
     if (setlist?.gig?.place) session.place = setlist.gig.place;
     if (setlist?.date) session.date = setlist.date;
@@ -79,7 +83,8 @@ export async function liveView(view, action, param) {
 }
 
 async function startPage(view) {
-  const [lists, sessions] = await Promise.all([db.getAll('setlists'), db.getAll('sessions')]);
+  const [all, sessions] = await Promise.all([db.getAll('setlists'), db.getAll('sessions')]);
+  const lists = all.filter((l) => !l.rehearsal);   // the rehearsal list starts from the Probe page
   lists.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'de'));
   view.innerHTML = `
     <h1>Live</h1>
@@ -100,7 +105,7 @@ async function startPage(view) {
 
 async function runLive(view, session) {
   const [songs, setlist] = await Promise.all([
-    db.getAll('songs'),
+    db.getAll('songs').then(withLiveTimes),
     session.setlistId ? db.get('setlists', session.setlistId) : null,
   ]);
   ctx = {
@@ -235,7 +240,7 @@ function setClockText() {
   let sec = 0;
   let guessed = 0;
   for (let i = from; i < ctx.flat.length && ctx.flat[i].setIdx === item.setIdx; i++) {
-    const d = ctx.byId.get(ctx.flat[i].songId)?.durationSec;
+    const d = seconds(ctx.byId.get(ctx.flat[i].songId));
     if (d) sec += d; else { sec += 210; guessed++; }   // unknown length: count 3:30
   }
   const left = Math.round(sec / 60);
@@ -276,6 +281,8 @@ function schedulePlayed() {
 
 function setCurrent(id) {
   ctx.session.current = id;
+  // when each song comes up: gives the real lengths (see livetimes.js)
+  (ctx.session.log ||= []).push({ songId: id, at: new Date().toISOString() });
   ctx.quickOpen = false;
   saveSession();
   renderLive();
@@ -462,7 +469,7 @@ function baseSpeed() {
   if (!pre) return 0;
   const distance = Math.max(0, pre.offsetHeight - el.clientHeight * 0.6);
   const song = ctx.byId.get(ctx.session.current);
-  if (song?.durationSec) return Math.max(4, distance / (song.durationSec * 0.9));
+  if (seconds(song)) return Math.max(4, distance / (seconds(song) * 0.9));
   return 25 * (getLiveSize() / 22);   // no length known: a calm default
 }
 
@@ -728,7 +735,7 @@ function listHtml() {
     <ul class="song-list" id="live-setlist">${rows || '<li class="empty">Spontan-Gig ohne Setlist.</li>'}</ul>
     <div class="btn-row overlay-actions">
       ${s.setlistId ? '<button class="btn" id="edit-setlist">Setlist bearbeiten</button>' : ''}
-      <button class="btn danger" id="end-gig">Gig beenden</button>
+      <button class="btn danger" id="end-gig">${s.rehearsal ? 'Probe beenden' : 'Gig beenden'}</button>
     </div>`;
 }
 
@@ -736,12 +743,20 @@ function listHtml() {
 async function finishSession(s) {
   s.endedAt = new Date().toISOString();
   s.overrides = {};
-  if (s.played.length) await db.put('sessions', s);
+  if (s.played.length && !s.rehearsal) await db.put('sessions', s);
   else await db.remove('sessions', s.id);
 }
 
 async function endGig() {
   const s = ctx.session;
+  if (s.rehearsal) {
+    if (!confirm('Probe beenden?')) return;
+    await finishSession(s);
+    stopLive();
+    toast('Probe beendet.');
+    location.hash = '#/probe';
+    return;
+  }
   if (!confirm(`Gig „${s.name}“ beenden? ${s.played.length} Songs wurden als gespielt protokolliert.\n\n„Nur für heute“-Änderungen verfallen.`)) return;
   await finishSession(s);
   stopLive();

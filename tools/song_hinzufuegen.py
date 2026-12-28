@@ -155,6 +155,7 @@ def main():
         'bpm': found.get('bpm'), 'bpmCheck': None, 'bpmSource': 'deezer' if found.get('bpm') else None,
         'tags': [t.strip() for t in a.labels.split(',') if t.strip()],
         'sheet': None, 'createdAt': time.strftime('%Y-%m-%dT%H:%M:%S'),
+        'editedAt': time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime()) + 'Z',
     }
     if ug:
         fetched = time.strftime('%Y-%m-%d %H:%M')

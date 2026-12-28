@@ -30,7 +30,7 @@ export function setRole(role) {
 const SIZE_KEY = 'qna.sheetSize';
 
 export function getSheetSize() {
-  return Number(localStorage.getItem(SIZE_KEY)) || 17;
+  return Number(localStorage.getItem(SIZE_KEY)) || (innerWidth < 600 ? 13 : 17);
 }
 
 export function setSheetSize(px) {

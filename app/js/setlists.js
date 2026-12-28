@@ -1,5 +1,6 @@
 // Setlists: overview, editor with sets, drag & drop ordering, adding songs.
 import * as db from './db.js';
+import { withLiveTimes, seconds } from './livetimes.js';
 import { esc, toast, normalize, formatDuration, capoText, shareJson, fileSafe } from './util.js';
 import { ROLES, getRole } from './settings.js';
 import { activeSession } from './live.js';
@@ -14,14 +15,14 @@ function songMap(songs) {
 
 /** { seconds, missing } for a list of song ids. */
 function duration(ids, byId) {
-  let seconds = 0;
+  let total = 0;
   let missing = 0;
   for (const id of ids) {
-    const s = byId.get(id);
-    if (s?.durationSec) seconds += s.durationSec;
+    const sec = seconds(byId.get(id));
+    if (sec) total += sec;
     else missing++;
   }
-  return { seconds, missing };
+  return { seconds: total, missing };
 }
 
 function durationText({ seconds, missing }) {
@@ -129,7 +130,8 @@ export async function importSetlist(data) {
 // ---------- overview ----------
 
 export async function setlistsView(view) {
-  const [lists, songs] = await Promise.all([db.getAll('setlists'), db.getAll('songs')]);
+  const [all, songs] = await Promise.all([db.getAll('setlists'), db.getAll('songs').then(withLiveTimes)]);
+  const lists = all.filter((l) => !l.rehearsal);   // the rehearsal list lives on the Probe page
   const byId = songMap(songs);
   lists.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'de'));
 
@@ -182,7 +184,7 @@ export async function setlistsView(view) {
 // ---------- editor ----------
 
 export async function setlistView(view, id) {
-  const [list, songs] = await Promise.all([db.get('setlists', id), db.getAll('songs')]);
+  const [list, songs] = await Promise.all([db.get('setlists', id), db.getAll('songs').then(withLiveTimes)]);
   if (!list) {
     view.innerHTML = '<div class="empty card">Setlist nicht gefunden. <a href="#/setlists">Zu den Setlists</a></div>';
     return;
@@ -221,7 +223,7 @@ export async function setlistView(view, id) {
         <b>${mark}${esc(s.title)}${played.has(sid) ? ' <span class="played">✓</span>' : ''}</b><span class="muted">${esc(s.artist)}</span></a>
       <span class="song-badges">
         <span class="badge ${capoWarn ? 'warn' : ''}">${esc(capoText(s.capo))}${s.capoCheck && s.capo != null ? ' ?' : ''}</span>
-        <span class="dur muted">${esc(formatDuration(s.durationSec))}</span>
+        <span class="dur muted" ${s.liveSec ? 'title="so lange spielt ihr ihn live"' : ''}>${esc(formatDuration(seconds(s)))}${s.liveSec ? ' ●' : ''}</span>
       </span>
       <button class="icon-btn" data-remove="${setIdx}:${idx}" aria-label="Entfernen">✕</button>
     </li>`;
@@ -244,6 +246,7 @@ export async function setlistView(view, id) {
           <button class="btn small" id="add-open">+ Songs hinzufügen</button>
           <button class="btn small" id="add-set">+ Set</button>
           <button class="btn small" id="share-list">Teilen</button>
+          <button class="btn small" id="print-list">Drucken</button>
           <button class="btn small" id="copy-list">Kopieren</button>
           <button class="btn small danger" id="delete-list">Löschen</button>
         </span>
@@ -264,8 +267,31 @@ export async function setlistView(view, id) {
             ${set.songIds.length ? '' : '<p class="muted drop-hint">Leer – Songs hinzufügen oder hierher ziehen.</p>'}
           </section>`).join('')}
       </div>
-      ${addOpen ? addPanel() : ''}`;
+      ${addOpen ? addPanel() : ''}
+      ${printHtml()}`;
     bind();
+  }
+
+  // ----- paper setlist (print / PDF): big, with capo, as a backup on stage -----
+
+  function printHtml() {
+    let n = 0;
+    const g = list.gig || {};
+    return `<div class="print-only setlist-print">
+      <h1>${esc(list.name)}</h1>
+      <p>${[list.date ? formatDate(list.date) : '', g.place].filter(Boolean).map(esc).join(' · ')}</p>
+      ${list.sets.map((set) => `
+        <section class="sp-set">
+          <h2>${esc(set.name)} <small>${set.songIds.length} Songs · ${esc(formatDuration(duration(set.songIds, byId).seconds))}</small></h2>
+          <table>${set.songIds.map((sid) => {
+            const x = byId.get(sid);
+            const capo = x ? capoText(x.capo) + (x.transpose ? ` · Tr ${x.transpose > 0 ? '+' : ''}${x.transpose}` : '') : '';
+            return `<tr><td class="sp-n">${++n}</td>
+              <td><b>${gigMark(list, sid).replace(/<[^>]+>/g, '')}${esc(x?.title || list.unknown?.[sid] || sid)}</b> <span>${esc(x?.artist || '')}</span></td>
+              <td class="sp-capo">${esc(capo)}</td><td class="sp-dur">${esc(formatDuration(seconds(x)))}</td></tr>`;
+          }).join('')}</table>
+        </section>`).join('')}
+    </div>`;
   }
 
   // ----- gig infos: place, schedule, wishes, no-gos -----
@@ -405,6 +431,7 @@ export async function setlistView(view, id) {
       render();
     }));
     view.querySelector('#share-list').addEventListener('click', () => exportSetlist(list));
+    view.querySelector('#print-list').addEventListener('click', () => window.print());
     view.querySelector('#copy-list').addEventListener('click', async () => {
       const copy = structuredClone(list);
       copy.id = newId();
