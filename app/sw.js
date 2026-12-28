@@ -3,7 +3,7 @@
 // ("stale while revalidate"). New versions arrive with the next start of the app.
 // Songs and setlists are not here – they live in the browser database (IndexedDB).
 
-const CACHE = 'qna-app-v8';
+const CACHE = 'qna-app-v10';
 const FILES = [
   './',
   'index.html',
@@ -28,6 +28,7 @@ const FILES = [
   'js/todo.js',
   'js/livetimes.js',
   'js/probe.js',
+  'js/version.js',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/apple-touch-icon.png',
@@ -48,6 +49,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  if (new URL(req.url).pathname.endsWith('/version.json')) return;   // always ask the server (version check)
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const cached = await cache.match(req, { ignoreSearch: true });

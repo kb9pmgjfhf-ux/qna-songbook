@@ -784,3 +784,6 @@ nav a.needs-backup::after { content: ''; position: absolute; top: 4px; right: 2p
 .probe-row.done .song-main b { color: var(--ok); }
 .probe-pick input { width: 22px; height: 22px; }
 @media (max-width: 700px) { .probe-row { flex-wrap: wrap; } .probe-row .song-badges { order: 5; flex-basis: 100%; padding-left: 32px; } }
+.version-box { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ok-text { color: var(--ok); }
+.warn-text { color: var(--accent); font-weight: 600; }

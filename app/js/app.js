@@ -5,6 +5,7 @@ import { suggestView } from './suggest.js';
 import { statsView } from './stats.js';
 import { todoView } from './todo.js';
 import { probeView } from './probe.js';
+import { VERSION, VERSION_DATE } from './version.js';
 import * as db from './db.js';
 import { ROLES, getRole, setRole } from './settings.js';
 import { esc, toast, shareJson, applyTheme, isLight, toggleTheme } from './util.js';
@@ -54,6 +55,30 @@ function stat(value, label) {
 
 // ---------- views ----------
 
+/** Compare with the version on the server (needs internet). */
+async function checkVersion() {
+  const box = document.getElementById('version-check');
+  if (!box) return;
+  try {
+    const res = await fetch(`version.json?${Date.now()}`, { cache: 'no-store' });
+    const online = (await res.json()).version;
+    if (online <= VERSION) {
+      box.innerHTML = '<span class="ok-text">✓ aktuell</span>';
+      return;
+    }
+    box.innerHTML = `<span class="warn-text">Version ${online} ist online.</span>
+      <button class="btn small" id="update-now">Jetzt aktualisieren</button>`;
+    document.getElementById('update-now').addEventListener('click', async () => {
+      box.textContent = 'lade neue Version …';
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update().catch(() => {});
+      setTimeout(() => location.reload(), 1500);
+    });
+  } catch {
+    box.textContent = 'offline – Prüfung nicht möglich';
+  }
+}
+
 async function settingsView() {
   const role = getRole();
   const [songCount, setlistCount, importInfo] = await Promise.all([
@@ -62,7 +87,9 @@ async function settingsView() {
   const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
 
   view.innerHTML = `
-    <h1>Einstellungen</h1>
+    <div class="title-row"><h1>Einstellungen</h1>
+      <span class="version-box"><b>Version ${VERSION}</b> <span class="muted">· ${VERSION_DATE}</span>
+        <span id="version-check" class="muted small">prüfe …</span></span></div>
 
     <h2>Wessen Gerät ist das?</h2>
     <p class="muted">Gilt nur für dieses Gerät. Davon hängt ab, welche Akkorde angezeigt werden. Ob Moritz bei einem Song Bass oder Gitarre spielt, ist beim Song selbst hinterlegt.</p>
@@ -126,6 +153,7 @@ async function settingsView() {
   document.getElementById('import-file').addEventListener('change', onImport);
   renderRemarks();
   document.getElementById('export-btn').addEventListener('click', onExport);
+  checkVersion();
   document.querySelectorAll('#theme-choice button').forEach((b) => b.addEventListener('click', () => {
     if ((b.dataset.theme === 'light') !== isLight()) toggleTheme();
     document.querySelectorAll('#theme-choice button').forEach((x) => x.classList.toggle('on', x === b));
