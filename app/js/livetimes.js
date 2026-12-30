@@ -23,7 +23,7 @@ export function liveTimes(songs, sessions) {
     const log = g.log || [];
     for (let i = 0; i + 1 < log.length; i++) {
       const { songId, at } = log[i];
-      if (log[i + 1].songId === songId) continue;
+      if (log[i + 1].songId === songId) continue;   // (older logs: same song tapped again)
       const sec = (Date.parse(log[i + 1].at) - Date.parse(at)) / 1000;
       const known = byId.get(songId)?.durationSec;
       const max = known ? known * MAX_FACTOR : MAX_PLAIN;

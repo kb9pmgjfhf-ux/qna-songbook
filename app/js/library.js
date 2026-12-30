@@ -1,6 +1,6 @@
 // Library: instant search, combinable filters, song detail with labels and capo editing.
 import * as db from './db.js';
-import { esc, toast, normalize, formatDuration, STATUS, capoText } from './util.js';
+import { esc, toast, normalize, formatDuration, STATUS, capoText, newId } from './util.js';
 import { ROLES, getRole, setRole, getSheetSize, setSheetSize } from './settings.js';
 import { viewFor, transposeKey, instrumentRole, moritzInstrument } from './chords.js';
 import { PERSONS, getNote, setNote, splitRemark } from './notes.js';
@@ -101,7 +101,7 @@ function newSong() {
     if (dupe && !confirm(`„${dupe.title}“ von ${dupe.artist} gibt es schon. Trotzdem neu anlegen?`)) return;
     // Own id scheme for songs made in the app, so two iPads never create the same id.
     const song = {
-      id: 'N' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+      id: newId('N'),
       title, artist, status: 'A', capo: null, transpose: 0, tags: [], features: [],
       sheet: null, createdAt: new Date().toISOString(),
     };
@@ -271,6 +271,9 @@ function fretButtons(name, current, { allowUnset }) {
     `<button class="${v === cur ? 'on' : ''}" data-value="${v}">${label}</button>`).join('')}</div>`;
 }
 
+/** Only web links (a link from an import file must not run code). */
+const safeUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u);
+
 export async function songView(view, id) {
   const song = await db.get('songs', id);
   if (!song) {
@@ -282,11 +285,12 @@ export async function songView(view, id) {
   const knownTags = [...new Set([...SUGGESTED_TAGS, ...allSongs.flatMap((s) => s.tags || [])])]
     .sort((a, b) => a.localeCompare(b, 'de'));
 
+  const here = location.hash;
   const save = async (message) => {
     song.editedAt = new Date().toISOString();
     await db.put('songs', song);
     if (message) toast(message);
-    render();
+    if (location.hash === here) render();   // not if you already went on to another page
   };
 
   const backTo = sessionStorage.getItem('qna.backTo') || '#/bibliothek';
@@ -336,9 +340,9 @@ export async function songView(view, id) {
       ${row('Interpret', text('artist', song.artist))}
       ${row('Status', choice('status', Object.entries(STATUS).map(([k, st]) => [k, st.label]), song.status))}
       ${row('Gesang', choice('vocals', ['Sebastian', 'Moritz', ['Sebastian + Moritz', 'Beide']], song.vocals))}
-      ${row('Tempo', choice('tempo', ['Ruhig', 'Mittel', 'Uptempo'], song.tempo))}
+      ${row('Tempo', choice('tempo', TEMPOS, song.tempo))}
       ${row('Sprache', choice('language', ['Englisch', 'Deutsch', ...(['Englisch', 'Deutsch'].includes(song.language) || !song.language ? [] : [song.language])], song.language))}
-      ${row('Jahrzehnt', choice('decade', ['60er', '70er', '80er', '90er', '00er', '10er', '20er'], song.decade))}
+      ${row('Jahrzehnt', choice('decade', DECADES, song.decade))}
       ${row('Probebedarf', choice('rehearsal', ['Neu', 'Hoch', 'Mittel', 'Läuft fast', 'Läuft', 'Selbstläufer'], song.rehearsal))}
       ${row('Features', `<div class="chips" id="feature-chips">${allFeatures.map((f) =>
         `<button class="chip ${(song.features || []).includes(f) ? 'on' : ''}" data-feature="${esc(f)}">${esc(f)}</button>`).join('')}</div>`)}
@@ -351,8 +355,8 @@ export async function songView(view, id) {
           <div class="muted small" id="bpm-note">${song.bpm ? `${bpmSourceText(song)}${song.bpmCheck ? ` · ${esc(song.bpmCheck)}` : ''}` : 'Im Takt auf „Tap“ tippen, um das Tempo zu messen.'}</div>`)}
       </div>
       ${row('Gitarre(n) laut Excel', text('guitars', song.guitars))}
-      ${song.tabUrl ? row('Sheet-Quelle', `<a href="${esc(song.tabUrl)}" target="_blank" rel="noopener">Ultimate Guitar öffnen</a>`) : ''}
-      ${(song.extraLinks || []).length ? row('Weitere Links', song.extraLinks.map((l) =>
+      ${safeUrl(song.tabUrl) ? row('Sheet-Quelle', `<a href="${esc(song.tabUrl)}" target="_blank" rel="noopener">Ultimate Guitar öffnen</a>`) : ''}
+      ${(song.extraLinks || []).filter(safeUrl).length ? row('Weitere Links', song.extraLinks.filter(safeUrl).map((l) =>
         `<div><a href="${esc(l)}" target="_blank" rel="noopener">${esc(l.replace(/^https?:\/\/(www\.)?/, '').slice(0, 50))}</a></div>`).join('')) : ''}
     </div>`;
   }
@@ -449,6 +453,7 @@ export async function songView(view, id) {
     }
     clearTimeout(tapTimer);
     tapTimer = setTimeout(() => {
+      if (location.hash !== here) return;
       if (taps.length >= 4) {
         song.bpm = Number(input.value);
         song.bpmCheck = null;
@@ -644,7 +649,7 @@ export async function songView(view, id) {
         return;
       }
       const cur = song[field] ?? 0;
-      const next = Math.max(0, Math.min(12, cur + d));
+      const next = Math.max(0, Math.min(9, cur + d));   // same range as the capo buttons
       song[field] = field === 'moritzGuitarCapo' && next === 0 ? null : next;
       save();
     }));
@@ -672,7 +677,7 @@ export async function songView(view, id) {
       });
     });
     view.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
-      song.transpose = (song.transpose || 0) + Number(b.dataset.step);
+      song.transpose = Math.max(-11, Math.min(11, (song.transpose || 0) + Number(b.dataset.step)));
       save();
     }));
     view.querySelector('#capo-ok')?.addEventListener('click', () => {

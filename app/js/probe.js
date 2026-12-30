@@ -17,7 +17,7 @@ export async function probeView(view) {
   const songs = await db.getAll('songs');
   const opt = { status: true, need: true, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
   const picked = new Set(JSON.parse(sessionStorage.getItem('qna.probe.picked') || '[]'));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString('sv');   // local date as YYYY-MM-DD
 
   function list() {
     return songs.filter((s) => (opt.status && s.status === 'A') || (opt.need && s.status === '0' && NEED.includes(s.rehearsal)))

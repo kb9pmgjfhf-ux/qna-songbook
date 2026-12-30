@@ -2,7 +2,7 @@
 // "play next" queue, played-song log and capo/transpose "only for today".
 import * as db from './db.js';
 import { withLiveTimes, seconds } from './livetimes.js';
-import { esc, toast, normalize, formatDuration, capoText, isLight, toggleTheme } from './util.js';
+import { esc, toast, normalize, formatDuration, capoText, isLight, toggleTheme, newId, gigMark } from './util.js';
 import { getRole } from './settings.js';
 import { viewFor, transposeKey, instrumentRole } from './chords.js';
 import { getNote } from './notes.js';
@@ -11,8 +11,8 @@ import { renderSheet, originalKey } from './sheet.js';
 
 const PLAYED_AFTER_MS = 45 * 1000;   // a song counts as played after 45 s on screen
 const RESUME_HOURS = 16;             // an unfinished gig can be resumed this long
-const FORWARD_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
-const BACK_KEYS = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+export const FORWARD_KEYS = new Set(['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter']);
+export const BACK_KEYS = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
 
 const LIVE_SIZE_KEY = 'qna.liveSize';
 // smaller start size on a phone, so most lines fit without scrolling sideways
@@ -24,9 +24,6 @@ let ctx = null;          // { view, session, songs, byId, flat, ... } while the 
 let playedTimer = null;
 let wakeLock = null;
 
-function newId() {
-  return 'G' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-}
 
 export async function activeSession() {
   const all = await db.getAll('sessions');
@@ -56,7 +53,7 @@ export async function liveView(view, action, param) {
       await finishSession(old);
     }
     const session = {
-      id: newId(),
+      id: newId('G'),
       setlistId: setlist?.id || null,
       name: setlist?.name || 'Spontan',
       startedAt: new Date().toISOString(),
@@ -108,6 +105,7 @@ async function runLive(view, session) {
     db.getAll('songs').then(withLiveTimes),
     session.setlistId ? db.get('setlists', session.setlistId) : null,
   ]);
+  if (!location.hash.startsWith('#/live')) return;   // left the Live tab while loading
   ctx = {
     view,
     session,
@@ -197,7 +195,7 @@ function nextHint(next) {
   const cur = ctx.byId.get(ctx.session.current);
   const curSong = cur ? effectiveSong(cur) : null;
   if (person === 'sebastian') {
-    const text = next.capo === null || next.capo === undefined ? 'Capo ?' : next.capo ? `Capo ${next.capo}` : 'ohne Capo';
+    const text = capoText(next.capo);
     const changed = !curSong || (curSong.capo ?? null) !== (next.capo ?? null);
     return { text, changed };
   }
@@ -280,9 +278,10 @@ function schedulePlayed() {
 }
 
 function setCurrent(id) {
+  // when each song comes up: gives the real lengths (see livetimes.js); tapping the
+  // song that is already on screen does not restart its time
+  if (id !== ctx.session.current) (ctx.session.log ||= []).push({ songId: id, at: new Date().toISOString() });
   ctx.session.current = id;
-  // when each song comes up: gives the real lengths (see livetimes.js)
-  (ctx.session.log ||= []).push({ songId: id, at: new Date().toISOString() });
   ctx.quickOpen = false;
   saveSession();
   renderLive();
@@ -344,8 +343,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 function renderLive() {
-  if (trackSetClock()) saveSession();
   if (!ctx) return;
+  if (trackSetClock()) saveSession();
   const { view, session } = ctx;
   const person = getRole() || 'sebastian';
   const base = ctx.byId.get(session.current);
@@ -691,11 +690,7 @@ function fillResults(box) {
   };
 }
 
-function mark(songId) {
-  if (ctx.gig?.nogos?.includes(songId)) return '<span class="gig-mark nogo" title="No-Go">⛔</span> ';
-  if (ctx.gig?.wishes?.includes(songId)) return '<span class="gig-mark wish" title="Wunsch">★</span> ';
-  return '';
-}
+const mark = (songId) => gigMark(ctx.gig, songId);
 
 function gigInfoCard() {
   const g = ctx.gig;

@@ -1,13 +1,10 @@
 // Setlists: overview, editor with sets, drag & drop ordering, adding songs.
 import * as db from './db.js';
 import { withLiveTimes, seconds } from './livetimes.js';
-import { esc, toast, normalize, formatDuration, capoText, shareJson, fileSafe } from './util.js';
+import { esc, toast, normalize, formatDuration, capoText, shareJson, fileSafe, newId, gigMark } from './util.js';
 import { ROLES, getRole } from './settings.js';
 import { activeSession } from './live.js';
 
-function newId() {
-  return 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-}
 
 function songMap(songs) {
   return new Map(songs.map((s) => [s.id, s]));
@@ -40,12 +37,6 @@ function formatDate(iso) {
   return `${d}.${m}.${y}`;
 }
 
-/** ★ for wished songs, ⛔ for no-gos of this gig. */
-export function gigMark(list, songId) {
-  if (list?.gig?.nogos?.includes(songId)) return '<span class="gig-mark nogo" title="No-Go">⛔</span> ';
-  if (list?.gig?.wishes?.includes(songId)) return '<span class="gig-mark wish" title="Wunsch">★</span> ';
-  return '';
-}
 
 // ---------- sharing a single setlist ----------
 
@@ -112,7 +103,7 @@ export async function importSetlist(data) {
   if (existing) {
     if (!confirm(`„${existing.name}“ gibt es auf diesem Gerät schon.\n\nDurch die Version${from} ersetzen?`)) {
       if (!confirm('Stattdessen als zusätzliche Setlist hinzufügen?')) return;
-      list.id = newId();
+      list.id = newId('L');
       list.name = `${list.name} (${data.from || 'importiert'})`;
     }
   } else if (!confirm(`Setlist „${list.name}“${from} hinzufügen?`)) {
@@ -158,7 +149,7 @@ export async function setlistsView(view) {
     : '<div class="empty card">Noch keine Setlists.</div>'}`;
 
   view.querySelector('#new-list').addEventListener('click', async () => {
-    const list = { id: newId(), name: 'Neue Setlist', date: null, sets: [{ name: 'Set 1', songIds: [] }] };
+    const list = { id: newId('L'), name: 'Neue Setlist', date: null, sets: [{ name: 'Set 1', songIds: [] }] };
     await db.put('setlists', list);
     location.hash = `#/setlist/${list.id}`;
   });
@@ -215,7 +206,7 @@ export async function setlistView(view, id) {
     }
     const capoWarn = s.capo === null || s.capo === undefined || s.capoCheck;
     const now = gig && (gig.posSong ?? gig.current) === sid;
-    const mark = gigMark(list, sid);
+    const mark = gigMark(list.gig, sid);
     return `<li class="set-row ${now ? 'gig-now' : ''} ${played.has(sid) ? 'gig-played' : ''} ${list.gig?.nogos?.includes(sid) ? 'nogo' : ''}" data-id="${esc(sid)}">
       <span class="drag" aria-label="Ziehen">⠿</span>
       <span class="num">${number}</span>
@@ -287,7 +278,7 @@ export async function setlistView(view, id) {
             const x = byId.get(sid);
             const capo = x ? capoText(x.capo) + (x.transpose ? ` · Tr ${x.transpose > 0 ? '+' : ''}${x.transpose}` : '') : '';
             return `<tr><td class="sp-n">${++n}</td>
-              <td><b>${gigMark(list, sid).replace(/<[^>]+>/g, '')}${esc(x?.title || list.unknown?.[sid] || sid)}</b> <span>${esc(x?.artist || '')}</span></td>
+              <td><b>${gigMark(list.gig, sid).replace(/<[^>]+>/g, '')}${esc(x?.title || list.unknown?.[sid] || sid)}</b> <span>${esc(x?.artist || '')}</span></td>
               <td class="sp-capo">${esc(capo)}</td><td class="sp-dur">${esc(formatDuration(seconds(x)))}</td></tr>`;
           }).join('')}</table>
         </section>`).join('')}
@@ -434,7 +425,7 @@ export async function setlistView(view, id) {
     view.querySelector('#print-list').addEventListener('click', () => window.print());
     view.querySelector('#copy-list').addEventListener('click', async () => {
       const copy = structuredClone(list);
-      copy.id = newId();
+      copy.id = newId('L');
       copy.name = `${list.name} (Kopie)`;
       copy.date = null;
       await db.put('setlists', copy);

@@ -9,10 +9,20 @@ import { mergeIncoming } from './notes.js';
 
 const strip = ({ editedAt, notes, importedAt, ...rest }) => rest;
 
+/** JSON with sorted keys: the same content gives the same text, whatever the key order. */
+function stable(x) {
+  if (Array.isArray(x)) return `[${x.map(stable).join(',')}]`;
+  if (x && typeof x === 'object') {
+    return `{${Object.keys(x).sort().filter((k) => x[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${stable(x[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(x ?? null);
+}
+
 /** Same content apart from the change time; notes compared too unless ignoreNotes. */
 function same(a, b, ignoreNotes = false) {
-  return JSON.stringify(strip(a)) === JSON.stringify(strip(b))
-    && (ignoreNotes || JSON.stringify(a.notes || {}) === JSON.stringify(b.notes || {}));
+  return stable(strip(a)) === stable(strip(b))
+    && (ignoreNotes || stable(a.notes || {}) === stable(b.notes || {}));
 }
 
 const time = (x) => x?.editedAt || '';
@@ -21,7 +31,7 @@ export function planMerge(data, local) {
   const plan = {
     songs: [], setlists: [], sessions: [], source: data.source,
     newSongs: [], updatedSongs: [], keptSongs: [],
-    newLists: [], updatedLists: [], keptLists: [], newGigs: 0,
+    newLists: [], updatedLists: [], keptLists: [], newGigs: 0, updatedGigs: 0,
   };
   const songs = new Map(local.songs.map((s) => [s.id, s]));
   for (const inc of data.songs) {
@@ -47,10 +57,14 @@ export function planMerge(data, local) {
     if (same(inc, mine)) continue;
     if (time(inc) > time(mine)) { plan.setlists.push(inc); plan.updatedLists.push(inc); } else plan.keptLists.push(mine);
   }
-  const gigs = new Set(local.sessions.map((g) => g.id));
+  const gigs = new Map(local.sessions.map((g) => [g.id, g]));
   for (const g of data.sessions || []) {
     // finished gigs only; a gig that is still running stays on its own iPad
-    if (!gigs.has(g.id) && g.endedAt) { plan.sessions.push(g); plan.newGigs++; }
+    if (!g?.endedAt) continue;
+    const mine = gigs.get(g.id);
+    if (!mine) { plan.sessions.push(g); plan.newGigs++; }
+    // a log corrected later (songs added or removed for the GEMA) replaces the older one
+    else if ((g.editedAt || '') > (mine.editedAt || '')) { plan.sessions.push(g); plan.updatedGigs++; }
   }
   return plan;
 }
@@ -71,5 +85,6 @@ export function planText(plan) {
   if (plan.updatedLists.length) lines.push(`Setlists aktualisiert: ${names(plan.updatedLists, (l) => l.name)}`);
   if (plan.keptLists.length) lines.push(`Setlists bleiben wie hier (hier neuer): ${names(plan.keptLists, (l) => l.name)}`);
   if (plan.newGigs) lines.push(`Gig-Protokolle dazu: ${plan.newGigs}`);
+  if (plan.updatedGigs) lines.push(`Gig-Protokolle korrigiert: ${plan.updatedGigs}`);
   return lines;
 }

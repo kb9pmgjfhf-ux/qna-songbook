@@ -21,7 +21,7 @@ const GROUPS = {
   label: 'Nach Label',
 };
 // Excel values -> readable names, in time order
-const DECADES = { '60er': '60er', '70er': '70er', '80er': '80er', '90er': '90er', '00er': '2000er', '10er': '2010er', '20er': '2020er' };
+const DECADES = { '50er': '50er', '60er': '60er', '70er': '70er', '80er': '80er', '90er': '90er', '00er': '2000er', '10er': '2010er', '20er': '2020er' };
 
 function load() {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...DEFAULTS }; }
@@ -86,7 +86,7 @@ export async function repertoireView(view) {
   const allTags = [...new Set(songs.flatMap((s) => s.tags || []))].sort((a, b) => a.localeCompare(b, 'de'));
   const opt = load();
 
-  const chip = (name, on, attr) => `<button class="chip ${on ? 'on' : ''}" ${attr}="${esc(name)}">${esc(name)}</button>`;
+  const chip = (name, on, attr, label = name) => `<button class="chip ${on ? 'on' : ''}" ${attr}="${esc(name)}">${esc(label)}</button>`;
 
   function draw() {
     localStorage.setItem(KEY, JSON.stringify(opt));
@@ -103,7 +103,7 @@ export async function repertoireView(view) {
           <label>Unterzeile <input class="info-input" data-opt="subtitle" value="${esc(opt.subtitle)}"></label>
           <label>Text <textarea class="info-input" data-opt="note" rows="2">${esc(opt.note)}</textarea></label>
           <div><span class="muted small">Songs mit Status</span>
-            <div class="chips">${Object.entries(STATUS).map(([k, v]) => chip(v.label, opt.status.includes(k), `data-status-key="${k}" data-x`)).join('')}</div></div>
+            <div class="chips">${Object.entries(STATUS).map(([k, v]) => chip(k, opt.status.includes(k), 'data-status-key', v.label)).join('')}</div></div>
           ${allTags.length ? `
           <div><span class="muted small">Nur Songs mit einem dieser Labels (keins gewählt = alle)</span>
             <div class="chips">${allTags.map((t) => chip(t, opt.tags.includes(t), 'data-tag')).join('')}</div></div>

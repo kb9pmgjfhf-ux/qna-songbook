@@ -272,8 +272,6 @@ p { line-height: 1.5; }
 .stepper b { min-width: 2.5em; text-align: center; font-size: 1.2rem; }
 .tag-form { display: flex; gap: 8px; margin-top: 12px; }
 .tag-form input { flex: 1; min-height: var(--tap); }
-.info-grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; }
-.info-grid a { word-break: break-all; }
 
 @media (max-width: 1000px) {
   .brand span { display: none; }
@@ -444,6 +442,7 @@ button.capo-big.warn { border: 2px solid var(--accent); }
 
 /* add-songs panel */
 .sheet-overlay {
+  overscroll-behavior: contain;
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -547,7 +546,6 @@ body.live-mode .view { max-width: none; padding: 0; }
 .set-label { padding: 12px 4px 4px; color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; border: 0 !important; }
 .live-list-title { flex: 1; display: flex; flex-direction: column; justify-content: center; }
 ul.plain { list-style: none; padding: 0; margin: 8px 0; }
-#end-gig { margin-top: 12px; }
 .pedal-test { padding: 16px; border-radius: 8px; background: var(--panel-2); font-size: 1.1rem; }
 .pedal-test .ok { color: var(--ok); }
 .pedal-test .warn { color: var(--accent); }
@@ -592,7 +590,6 @@ button.card.note { display: block; width: 100%; text-align: left; font: inherit;
 .info-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 /* Live overlays: the list scrolls by itself, the sheet behind it stays put (iPad) */
-.sheet-overlay { overscroll-behavior: contain; }
 .sheet-overlay .add-box { min-height: 0; overscroll-behavior: contain; }
 #live-setlist, #add-results {
   flex: 1;
@@ -670,7 +667,7 @@ html, body, button, a, input, .live-sheet { touch-action: manipulation; }
 /* backup reminder: dot on the settings tab */
 nav a.needs-backup { position: relative; }
 nav a.needs-backup::after { content: ''; position: absolute; top: 4px; right: 2px; width: 8px; height: 8px;
-  border-radius: 50%; background: var(--warn, #e0a030); }
+  border-radius: 50%; background: var(--accent); }
 
 /* light theme: for daylight (outdoor ceremonies, receptions). Darker accent for contrast on white. */
 :root.light {

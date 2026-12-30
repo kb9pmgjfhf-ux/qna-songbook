@@ -8,9 +8,9 @@ const CH_RE = /\[ch\](.*?)\[\/ch\]/g;
 /** Original key: the author's key if UG has one, otherwise the first chord. */
 export function originalKey(sheet) {
   if (sheet.authorTonality) return sheet.authorTonality;
-  const m = /\[ch\](.*?)\[\/ch\]/.exec(sheet.content);
-  const c = m && parseChord(m[1]);
-  return c ? m[1].replace(/\/.*$/, '').replace(/^([A-H][#b]?)(m(?!aj))?.*$/, '$1$2') : null;
+  // first real chord (skips "N.C.", "x2" and the like)
+  const m = [...sheet.content.matchAll(CH_RE)].find((x) => parseChord(x[1]));
+  return m ? m[1].replace(/\/.*$/, '').replace(/^([A-H][#b]?)(m(?!aj))?.*$/, '$1$2') : null;
 }
 
 function renderLine(line, shift, useFlats) {

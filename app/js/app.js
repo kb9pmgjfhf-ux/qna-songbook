@@ -11,7 +11,7 @@ import { ROLES, getRole, setRole } from './settings.js';
 import { esc, toast, shareJson, applyTheme, isLight, toggleTheme } from './util.js';
 import { libraryView, songView } from './library.js';
 import { setlistsView, setlistView, importSetlist } from './setlists.js';
-import { liveView, stopLive } from './live.js';
+import { liveView, stopLive, FORWARD_KEYS, BACK_KEYS } from './live.js';
 import { gigView } from './gigs.js';
 import { splitRemark, mergeIncoming } from './notes.js';
 
@@ -61,7 +61,11 @@ async function checkVersion() {
   if (!box) return;
   try {
     const res = await fetch(`version.json?${Date.now()}`, { cache: 'no-store' });
-    const online = (await res.json()).version;
+    const online = res.ok ? (await res.json()).version : null;
+    if (typeof online !== 'number') {
+      box.textContent = 'Prüfung nicht möglich';
+      return;
+    }
     if (online <= VERSION) {
       box.innerHTML = '<span class="ok-text">✓ aktuell</span>';
       return;
@@ -70,9 +74,12 @@ async function checkVersion() {
       <button class="btn small" id="update-now">Jetzt aktualisieren</button>`;
     document.getElementById('update-now').addEventListener('click', async () => {
       box.textContent = 'lade neue Version …';
+      // reload as soon as the new version has taken over (at the latest after 10 s)
+      const reload = () => location.reload();
+      navigator.serviceWorker?.addEventListener('controllerchange', reload, { once: true });
+      setTimeout(reload, 10000);
       const reg = await navigator.serviceWorker?.getRegistration();
       await reg?.update().catch(() => {});
-      setTimeout(() => location.reload(), 1500);
     });
   } catch {
     box.textContent = 'offline – Prüfung nicht möglich';
@@ -164,9 +171,10 @@ async function settingsView() {
 document.addEventListener('keydown', (e) => {
   const box = document.getElementById('pedal-test');
   if (!box || e.target.matches('input, textarea, select')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.key === 'Tab') return;   // keep normal shortcuts
   e.preventDefault();
-  const forward = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key);
-  const back = ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key);
+  const forward = FORWARD_KEYS.has(e.key);
+  const back = BACK_KEYS.has(e.key);
   const name = e.key === ' ' ? 'Leertaste' : e.key;
   box.innerHTML = `Taste: <b>${esc(name)}</b> (Code ${esc(e.code)}) → ${
     forward ? '<span class="ok">blättert vor</span>' : back ? '<span class="ok">blättert zurück</span>'
@@ -272,10 +280,13 @@ async function onImport(e) {
     }
     if (confirm(`Bibliothek zusammenführen?\n\n${lines.join('\n\n')}\n\nPersönliche Notizen: jeweils die neuere.`)) {
       await db.applyMerge(plan);
-      await afterImport(`Zusammengeführt: ${plan.newSongs.length} neu, ${plan.updatedSongs.length} aktualisiert.`);
+      // changes that exist only here are still in no file: keep the backup reminder going
+      const ownChanges = plan.keptSongs.length || plan.keptLists.length
+        || local.songs.some((s) => !data.songs.some((x) => x.id === s.id));
+      await afterImport(`Zusammengeführt: ${plan.newSongs.length} neu, ${plan.updatedSongs.length} aktualisiert.`, !ownChanges);
       return;
     }
-    if (!confirm(`Stattdessen die komplette Bibliothek ERSETZEN?\n\nAlle ${local.songs.length} Songs und Setlists auf diesem Gerät werden durch die Datei ersetzt. Persönliche Notizen bleiben erhalten, jeweils die neuere.`)) return;
+    if (!confirm(`Stattdessen die komplette Bibliothek ERSETZEN?\n\nAlle ${local.songs.length} Songs und Setlists auf diesem Gerät werden durch die Datei ersetzt. Persönliche Notizen zu Songs in der Datei bleiben erhalten, jeweils die neuere.`)) return;
     const byId = new Map(local.songs.map((x) => [x.id, x]));
     data.songs = data.songs.map((x) => mergeIncoming(x, byId.get(x.id)));
     await db.replaceLibrary(data);
@@ -285,8 +296,9 @@ async function onImport(e) {
   }
 }
 
-async function afterImport(message) {
-  localStorage.setItem('qna.lastBackup', new Date().toISOString());   // the imported file is the backup
+async function afterImport(message, isBackup = true) {
+  // the imported file is the backup (unless this device has more than the file)
+  if (isBackup) localStorage.setItem('qna.lastBackup', new Date().toISOString());
   // Ask the browser to keep our data (protects against automatic cleanup).
   if (navigator.storage?.persist) await navigator.storage.persist();
   toast(message);

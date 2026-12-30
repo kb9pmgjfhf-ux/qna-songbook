@@ -4,7 +4,7 @@
 
 import * as db from './db.js';
 import { withLiveTimes, seconds } from './livetimes.js';
-import { esc, toast, formatDuration, STATUS } from './util.js';
+import { esc, toast, formatDuration, STATUS, newId } from './util.js';
 
 const KEY = 'qna.suggest';
 const UNKNOWN_SEC = 210;              // songs without length count 3:30
@@ -47,7 +47,7 @@ function arrange(songs, order) {
   return out;
 }
 
-export function buildSuggestion(songs, opt, plays) {
+function buildSuggestion(songs, opt, plays) {
   const has = (s, list) => list.some((t) => (s.tags || []).includes(t));
   const candidates = songs.filter((s) => opt.status.includes(String(s.status ?? '')))
     .filter((s) => !opt.tags.length || has(s, opt.tags))
@@ -89,7 +89,11 @@ export async function suggestView(view) {
   function draw() {
     localStorage.setItem(KEY, JSON.stringify(opt));
     // labels that nobody uses yet (e.g. before the label review) would leave the list empty
-    result = buildSuggestion(songs, { ...opt, tags: opt.tags.filter((t) => allTags.includes(t)) }, plays);
+    result = buildSuggestion(songs, {
+      ...opt,
+      tags: opt.tags.filter((t) => allTags.includes(t)),
+      language: opt.language.filter((l) => languages.includes(l)),   // a value no song has any more
+    }, plays);
     const total = result.sets.reduce((n, s) => n + s.sec, 0);
     view.innerHTML = `
       <a href="#/setlists" class="back">‹ Setlists</a>
@@ -154,7 +158,7 @@ export async function suggestView(view) {
     }));
     view.querySelector('#sug-save').addEventListener('click', async () => {
       const list = {
-        id: 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+        id: newId('L'),
         name: `${opt.preset || 'Vorschlag'} ${new Date().toLocaleDateString('de-DE')}`,
         date: null,
         sets: result.sets.map((s) => ({ name: s.name, songIds: s.songs.map((x) => x.id) })),

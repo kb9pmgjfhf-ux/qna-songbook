@@ -2,8 +2,8 @@
 
 const DB_NAME = 'qna-songbook';
 const DB_VERSION = 2; // 2: + sessions (live gigs)
-export const LIBRARY_FORMAT = 'qna-bibliothek';
-export const LIBRARY_VERSION = 1;
+const LIBRARY_FORMAT = 'qna-bibliothek';
+const LIBRARY_VERSION = 1;
 
 let dbPromise = null;
 
@@ -23,7 +23,7 @@ function open() {
         req.result.onversionchange = () => { req.result.close(); location.reload(); };
         resolve(req.result);
       };
-      req.onerror = () => reject(req.error);
+      req.onerror = () => { dbPromise = null; reject(req.error); };   // try again next time
       req.onblocked = () => alert('Bitte andere Tabs mit QNA Songbook schließen und neu laden.');
     });
   }
@@ -56,7 +56,7 @@ export async function get(store, key) {
 }
 
 /** Time of the last change to the user's data, for the backup reminder. */
-export function markChanged() {
+function markChanged() {
   localStorage.setItem('qna.lastChange', new Date().toISOString());
 }
 
@@ -67,10 +67,15 @@ export function markChanged() {
 export async function put(store, value, { keepTime = false } = {}) {
   if (store !== 'meta') markChanged();
   if (store === 'songs' && !keepTime) value.editedAt = new Date().toISOString();
-  if (store === 'songs') { delete value.liveSec; delete value.liveCount; }   // worked out, never saved
+  let record = value;
+  if (store === 'songs') {
+    // liveSec/liveCount are worked out from the gig logs, never saved; the caller keeps them
+    const { liveSec, liveCount, ...rest } = value;
+    record = rest;
+  }
   const db = await open();
   const tx = db.transaction(store, 'readwrite');
-  tx.objectStore(store).put(value);
+  tx.objectStore(store).put(record);
   return done(tx);
 }
 
@@ -91,6 +96,13 @@ export function validateLibrary(data) {
   if (!data || data.format !== LIBRARY_FORMAT) return 'Das ist keine QNA-Bibliotheksdatei.';
   if (data.version > LIBRARY_VERSION) return 'Die Datei stammt aus einer neueren App-Version.';
   if (!Array.isArray(data.songs)) return 'In der Datei fehlen die Songs.';
+  // every song needs at least id, title and artist; a broken file must not replace the library
+  const bad = data.songs.findIndex((s) => !s || typeof s.id !== 'string' || typeof s.title !== 'string'
+    || typeof s.artist !== 'string' || (s.sheet && typeof s.sheet.content !== 'string'));
+  if (bad >= 0) return `Die Datei ist beschädigt (Song Nr. ${bad + 1}). Es wurde nichts geändert.`;
+  if ((data.setlists || []).some((l) => !l || typeof l.id !== 'string' || !Array.isArray(l.sets))) {
+    return 'Die Datei ist beschädigt (Setlist). Es wurde nichts geändert.';
+  }
   return null;
 }
 
@@ -98,21 +110,29 @@ export function validateLibrary(data) {
 export async function replaceLibrary(data) {
   const db = await open();
   const tx = db.transaction(['songs', 'setlists', 'sessions', 'meta'], 'readwrite');
-  const songs = tx.objectStore('songs');
-  const setlists = tx.objectStore('setlists');
-  songs.clear();
-  setlists.clear();
-  for (const s of data.songs) songs.put(s);
-  for (const l of data.setlists || []) setlists.put(l);
-  // played-song logs: keep the ones on this device, add the ones from the file
-  for (const g of data.sessions || []) tx.objectStore('sessions').put(g);
-  tx.objectStore('meta').put({
-    key: 'import',
-    at: new Date().toISOString(),
-    source: data.source || null,
-    exported: data.exported || null,
-  });
-  return done(tx);
+  const finished = done(tx);
+  try {
+    const songs = tx.objectStore('songs');
+    const setlists = tx.objectStore('setlists');
+    songs.clear();
+    setlists.clear();
+    for (const s of data.songs) songs.put(s);
+    for (const l of data.setlists || []) setlists.put(l);
+    // played-song logs: keep the ones on this device, add the ones from the file
+    // (only finished gigs: a gig still running on the other iPad must not start here)
+    for (const g of data.sessions || []) if (g?.endedAt) tx.objectStore('sessions').put(g);
+    tx.objectStore('meta').put({
+      key: 'import',
+      at: new Date().toISOString(),
+      source: data.source || null,
+      exported: data.exported || null,
+    });
+  } catch (err) {
+    finished.catch(() => {});
+    tx.abort();   // nothing is changed, not even the clear
+    throw err;
+  }
+  return finished;
 }
 
 /** Write the result of a merge (see merge.js): only the listed records change. */
@@ -136,6 +156,7 @@ export async function patchSongs(patch) {
   for (const p of patch.songs || []) {
     const song = await request(store.get(p.id));
     if (!song) continue;
+    const before = JSON.stringify(song);
     for (const [k, v] of Object.entries(p)) {
       if (k === 'id' || !allowed.has(k)) continue;
       // mode "add": lists (e.g. labels) are extended, never shortened
@@ -143,10 +164,12 @@ export async function patchSongs(patch) {
       if (patch.mode === 'fill' && song[k] !== null && song[k] !== undefined && song[k] !== '') continue;
       song[k] = patch.mode === 'add' && Array.isArray(v) ? [...new Set([...(song[k] || []), ...v])] : v;
     }
+    if (JSON.stringify(song) === before) continue;   // nothing new for this song
     song.editedAt = new Date().toISOString();
     store.put(song);
     changed++;
   }
+  if (changed) markChanged();
   await done(tx);
   return changed;
 }

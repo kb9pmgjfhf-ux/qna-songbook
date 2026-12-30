@@ -96,3 +96,15 @@ export function toggleTheme() {
   localStorage.setItem('qna.theme', isLight() ? 'dark' : 'light');
   applyTheme();
 }
+
+/** New record id, e.g. newId('L') for a setlist, newId('G') for a gig. */
+export function newId(prefix) {
+  return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+}
+
+/** ★ for wished songs, ⛔ for no-gos of a gig (gig = setlist.gig). */
+export function gigMark(gig, songId) {
+  if (gig?.nogos?.includes(songId)) return '<span class="gig-mark nogo" title="No-Go">⛔</span> ';
+  if (gig?.wishes?.includes(songId)) return '<span class="gig-mark wish" title="Wunsch">★</span> ';
+  return '';
+}

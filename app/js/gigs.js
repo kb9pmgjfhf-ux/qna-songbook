@@ -40,8 +40,13 @@ export async function gigView(view, id) {
   let query = '';
 
   const save = async (message) => {
-    await db.put('sessions', gig);
-    if (message) toast(message);
+    gig.editedAt = new Date().toISOString();   // corrections reach the other iPad on the next merge
+    try {
+      await db.put('sessions', gig);
+      if (message) toast(message);
+    } catch (err) {
+      toast(`Nicht gespeichert: ${err.message}`);
+    }
   };
 
   function resultsHtml() {
@@ -115,7 +120,7 @@ export async function gigView(view, id) {
 
   function bind() {
     const v = (sel) => view.querySelector(sel);
-    v('#gig-name').addEventListener('change', (e) => { gig.name = e.target.value.trim() || gig.name; save('Gespeichert.'); });
+    v('#gig-name').addEventListener('change', (e) => { gig.name = e.target.value.trim() || gig.name; save('Gespeichert.'); render(); });
     v('#gig-date').addEventListener('change', (e) => { gig.date = e.target.value || null; save('Gespeichert.'); render(); });
     v('#gig-place').addEventListener('change', (e) => { gig.place = e.target.value.trim(); save('Gespeichert.'); render(); });
     view.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => {

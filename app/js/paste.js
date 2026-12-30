@@ -10,7 +10,19 @@ const CHORD = /^\(?[A-H](#|b)?(m|maj|min|dim|aug|sus|add|M|°|ø|\+|-)?\d*((maj|
 const EXTRA = /^(\||\|\||x\d+|\(x\d+\)|\d+x|N\.?C\.?|%|-+|\/|\.\.\.?)$/i;
 const SECTION = /^\[?\s*(intro|verse|strophe|pre-?chorus|chorus|refrain|bridge|outro|solo|interlude|instrumental|zwischenspiel|ende|coda|hook|break)\b[^\]]*?\]?\s*:?\s*$/i;
 
-export function isChord(token) {
+/**
+ * A line without chords that starts with a section word is a heading only if it looks
+ * like one: in [ ], with a colon, or followed by little more than a number, x2 or (…).
+ * "Chorus", "[Verse 2]", "Refrain x2", "Bridge (Sax):", "Intro riff" are headings;
+ * lyrics like "Break my heart again" or "Ende gut, alles gut" are not.
+ */
+function looksLikeHeading(line, rest) {
+  if (/^\[.*\]$/.test(line) || line.includes(':')) return true;
+  const words = rest.split(/\s+/).filter((w) => !/^(\d+|x\s?\d+|\d+x|\([^)]*\))$/i.test(w));
+  return words.length <= 1 && !/[,.!?]/.test(rest);
+}
+
+function isChord(token) {
   return CHORD.test(token);
 }
 
@@ -76,11 +88,12 @@ function convertLine(line) {
   if (SECTION.test(trimmed) && !isChordLine(trimmed)) {
     const word = trimmed.match(/^\[?\s*[^\s:\]]+(\s+\d+)?/)[0];
     const rest = trimmed.slice(word.length).replace(/^[\]\s:]+/, '');
-    if (!rest || !rest.split(/[\s|]+/).some((t) => isChord(core(t)))) {
+    const chords = rest && rest.split(/[\s|]+/).some((t) => isChord(core(t)));
+    if (!chords && looksLikeHeading(trimmed, rest)) {
       const name = trimmed.replace(/^\[|\]$|:$/g, '').trim();
       return [`[${name.charAt(0).toUpperCase()}${name.slice(1)}]`];
     }
-    return [markChords(line.trimEnd())];      // "Intro: G D Em" keeps its chords
+    if (chords) return [markChords(line.trimEnd())];      // "Intro: G D Em" keeps its chords
   }
   if (isChordLine(line)) return [markChords(line.trimEnd())];
   if (hasInlineChords(line)) return splitInline(line);
